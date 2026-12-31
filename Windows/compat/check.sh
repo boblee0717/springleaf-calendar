@@ -36,9 +36,13 @@ unrar x -idq -o- ibw.part1.exe
 mapfile -t images < <(find . -iname '*.iso')
 test "${#images[@]}" = 1
 iso="${images[0]}"
-sha256sum "$iso"
-7z l "$iso" > contents.txt
-awk 'tolower($0) ~ /[.]wim$|template.*[.]xml$|license.*[.]rtf$|eula.*[.]rtf$|core.*[.]cab$/ {if (++n<=50) print}' contents.txt
-7z e -y "$iso" -ir'!boot.wim' -oimages > extract.log
-wimlib-imagex info images/boot.wim | grep -Ei 'Image count|Boot index|Name:|Architecture:|Service Pack Build|Build:|Index:'
-df -h .
+if [[ "$bits" == 32 ]]; then
+  media=befb9372bb6b71e0e062c2a3e3c1a12a45b113c0be1b4a6c1c0122e48e4cd1b0
+else
+  media=a371d165c6f6e6012ba6f01942abb252e613fad454557fc32e48f0130e0934ec
+fi
+echo "$media  $iso" | sha256sum -c -
+7z x -y "$iso" 'sources/install.wim' 'DS/Packages/FeaturePack/*' 'DS/Packages/Driver/*' -oimages > extract.log
+wimlib-imagex info images/sources/install.wim 1 | grep -Ei 'Name:|Architecture:|Service Pack Build|Build:|Index:'
+wimlib-imagex extract images/sources/install.wim 1 Windows/System32 --dest-dir=base --no-acls > wim.log
+/usr/bin/python3 "$GITHUB_WORKSPACE/Windows/compat/verify.py"

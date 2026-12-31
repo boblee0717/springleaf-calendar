@@ -17,6 +17,8 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout-cone-mode: false
-          sparse-checkout: /Windows/compat/
+          sparse-checkout: |
+            /Windows/compat/
+            /Windows/*_windows.go
       - name: Check Microsoft evaluation kit and release
         run: bash Windows/compat/check.sh ${{ matrix.bits }}
