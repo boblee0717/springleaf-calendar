@@ -118,7 +118,7 @@ try:
                 capture('installer')
                 setup_diagnostics()
                 break
-            if elapsed()-changed > (125 if kvm else 255): break
+            if elapsed()-changed > (185 if content else (125 if kvm else 255)): break
         time.sleep(0.35)
     if not finished:
         capture('last')

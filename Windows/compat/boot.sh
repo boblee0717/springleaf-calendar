@@ -13,7 +13,7 @@ mkdir -p payload/Leaf "$GITHUB_WORKSPACE/evidence"
 cp SpringLeaf.exe payload/Leaf/
 "$gcc" -Os -s -municode -mwindows "$script_dir/probe.c" -o payload/Leaf/probe.exe -luser32 -lgdi32 -ladvapi32 -lshell32
 file payload/Leaf/*.exe
-printf '%s\r\n' '@echo off' 'md C:\Leaf' 'copy /y "%~dp0*.exe" C:\Leaf\' 'cd /d C:\Leaf' 'start "" /wait C:\Leaf\probe.exe' > payload/Leaf/run.cmd
+printf '%s\r\n' '@echo off' 'md C:\Leaf' 'copy /y "%~dp0*.exe" C:\Leaf\' 'cd /d C:\Leaf' 'start "" C:\Leaf\probe.exe' > payload/Leaf/run.cmd
 
 ln -s "$iso" setup.iso
 7z e "$iso" sources/boot.wim -oinspect > inspect.log
@@ -54,7 +54,9 @@ diagnose() {
   fi
 }
 test_guest() {
-  if /usr/bin/python3 "$script_dir/run-vm.py"; then return 0; fi
+  if /usr/bin/python3 "$script_dir/run-vm.py"; then
+    if /usr/bin/python3 "$script_dir/screens.py"; then return 0; fi
+  fi
   diagnose
   dir="$GITHUB_WORKSPACE/evidence"
   if [[ -s "$dir/fallback.txt" ]] && grep -q '^RESULT PASS' "$dir/fallback.txt" &&

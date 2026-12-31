@@ -238,7 +238,9 @@ static void captureClient(HWND w,const char *name,int width,int height) {
 
 static BOOL shot(HWND w,const char *name) {
     SetForegroundWindow(w);
-    Sleep(1100);
+    BringWindowToTop(w);
+    RedrawWindow(w,NULL,NULL,RDW_INVALIDATE|RDW_ALLCHILDREN|RDW_UPDATENOW);
+    Sleep(1400);
     RECT r;
     CHECK(IsWindowVisible(w) && GetClientRect(w,&r) && r.right>=320 && r.bottom>=200);
     report("Visible pid=%lu area=%ldx%ld",owner(w),r.right,r.bottom);
@@ -271,6 +273,15 @@ static BOOL run(void) {
     wcscpy(app,folder);
     wcscat(app,L"SpringLeaf.exe");
     CHECK(checkSystem());
+    // Wait for normal interactive logon and for the shell to settle.
+    HWND tray=NULL;
+    for (int i=0; i<240; ++i) {
+        tray=FindWindowW(L"Shell_TrayWnd",NULL);
+        if (tray && IsWindowVisible(tray)) break;
+        Sleep(500);
+    }
+    report("Explorer taskbar visible=%d",tray && IsWindowVisible(tray));
+    Sleep(9000);
     CHECK(startApp(&w));
     CHECK(label(w,117,L"语录出处",FALSE));
     CHECK(shot(w,"first"));

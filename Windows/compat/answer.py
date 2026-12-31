@@ -101,10 +101,10 @@ component(sp,'International-Core',locale)
 component(sp,'Shell-Setup','<ComputerName>LEAF-TEST</ComputerName><TimeZone>China Standard Time</TimeZone>')
 component(phase('oobeSystem'),'Deployment','<Reseal><Mode>Audit</Mode></Reseal>')
 component(phase('auditUser'),'Deployment',r"""
- <RunSynchronous>
- <RunSynchronousCommand wcm:action="add"><Order>1</Order><Description>Calendar release test</Description>
+ <RunAsynchronous>
+ <RunAsynchronousCommand wcm:action="add"><Order>1</Order><Description>Calendar release test</Description>
  <Path>cmd.exe /d /c for %L in (D E F G H I) do if exist %L:\Leaf\run.cmd call %L:\Leaf\run.cmd</Path>
- </RunSynchronousCommand></RunSynchronous>
+ </RunAsynchronousCommand></RunAsynchronous>
 """)
 dest.append(copy.deepcopy(root.find('{*}answerFileInfo')))
 ET.ElementTree(dest).write('Autounattend.xml',encoding='utf-8',xml_declaration=True)
