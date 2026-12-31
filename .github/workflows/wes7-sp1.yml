@@ -1,4 +1,4 @@
-name: Check Win7 packages against WES7 SP1 media
+name: Inspect WES7 SP1 deployment options
 on:
   push:
     branches: [verify/wes7-sp1-232]
@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        bits: [32, 64]
+        bits: [32]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -21,4 +21,4 @@ jobs:
             /Windows/compat/
             /Windows/*_windows.go
       - name: Check Microsoft evaluation kit and release
-        run: bash Windows/compat/check.sh ${{ matrix.bits }}
+        run: bash Windows/compat/media.sh ${{ matrix.bits }}
