@@ -16,6 +16,10 @@ file payload/Leaf/*.exe
 printf '%s\r\n' '@echo off' 'md C:\Leaf' 'copy /y "%~dp0*.exe" C:\Leaf\' 'cd /d C:\Leaf' 'start "" /wait C:\Leaf\probe.exe' > payload/Leaf/run.cmd
 genisoimage -quiet -J -R -V LEAF -o payload.iso payload
 ln -s "$iso" setup.iso
+7z e "$iso" sources/boot.wim -oinspect > inspect.log
+wimlib-imagex dir inspect/boot.wim 2 | awk 'tolower($0) ~ /.*(setupcomponent|international-core|embeddedsetup|setup_31bf).*manifest$|imagex.exe$|winpeshl.ini$/ {if (++n<36)print}'
+wimlib-imagex extract inspect/boot.wim 2 Windows/System32/winpeshl.ini --to-stdout | tr -d '\000'
+
 7z x -y "$iso" 'DS/Packages/*' 'DS/Templates/IBW/Application Compatibility.xml' -oimages > media.log
 /usr/bin/python3 "$script_dir/answer.py"
 truncate -s 1440K answer.img
@@ -23,6 +27,11 @@ mformat -i answer.img -f 1440 ::
 mcopy -i answer.img Autounattend.xml ::/
 truncate -s 32G guest.img
 diagnose() {
+  for log in err.log act.log; do
+    if mcopy -i answer.img "::/$log" "$log"; then
+      tr -d '\000' < "$log" | grep -Ei 'error|failed|invalid|unattend|component.*unknown' | tail -16 | cut -c 1-350 || echo 'No error text'
+    fi
+  done
   local loop
   offset=$(python3 -c 'import struct; f=open("guest.img","rb"); f.seek(454);print(512*struct.unpack("<I",f.read(4))[0])')
   if [[ $offset -gt 0 && $offset -lt 500000000 ]]; then

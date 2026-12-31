@@ -9,6 +9,7 @@ template = media/'DS/Templates/IBW/Application Compatibility.xml'
 files = [p for p in (media/'DS/Packages').rglob('*') if p.suffix.lower()=='.cab']
 manifest = {str(p.relative_to(media)).replace('/','\\').lower():p for p in files}
 print('Distribution share:',len(files),'CABs')
+print('Drivers',[str(p.name) for p in files if 'driver' in str(p).lower()][:110])
 print('Language and driver options:',[p.name for p in files if re.search('ports|serial|keyboard|msmouse|display-basic|videoprt|vga|pnpisa|machine|cpu|chinese|font-zh|lp.cab',p.name,re.I)][:55])
 ns='urn:schemas-microsoft-com:unattend'
 wcm='http://schemas.microsoft.com/WMIConfig/2002/State'
@@ -70,12 +71,11 @@ component(pe,'Setup',r"""
   </Disk><WillShowUI>OnError</WillShowUI>
  </DiskConfiguration>
  <ImageInstall><OSImage>
-  <InstallFrom><MetaData wcm:action="add"><Key>/IMAGE/INDEX</Key><Value>1</Value></MetaData></InstallFrom>
+
   <InstallTo><DiskID>0</DiskID><PartitionID>1</PartitionID></InstallTo>
   <WillShowUI>OnError</WillShowUI>
  </OSImage></ImageInstall>
  <UserData><AcceptEula>true</AcceptEula><FullName>Calendar Test</FullName><Organization>Test</Organization></UserData>
- <DynamicUpdate><Enable>false</Enable><WillShowUI>Never</WillShowUI></DynamicUpdate>
 """)
 sp=phase('specialize')
 component(sp,'Shell-Setup','<ComputerName>LEAF-TEST</ComputerName><TimeZone>China Standard Time</TimeZone>')

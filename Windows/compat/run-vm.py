@@ -16,7 +16,7 @@ args = ['qemu-system-x86_64','-machine','pc','-accel','kvm' if kvm else 'tcg,thr
         '-drive','file=guest.img,format=raw,if=ide,index=0,cache=writeback',
         '-drive','file=setup.iso,media=cdrom,readonly=on,format=raw,if=ide,index=2',
         '-drive','file=payload.iso,media=cdrom,readonly=on,format=raw,if=ide,index=3',
-        '-drive','file=answer.img,format=raw,if=floppy,index=0,readonly=on',
+        '-drive','file=answer.img,format=raw,if=floppy,index=0',
         '-serial','file:com1.txt','-qmp','unix:guest.qmp,server=on,wait=off']
 print('Booting WES7 SP1 evaluation kit',bits,'KVM',kvm,flush=True)
 proc = subprocess.Popen(args)
@@ -37,6 +37,21 @@ def capture(name):
     with Image.open(path) as img:
         img.save(out/(name+'.png'))
     return hashlib.sha256(path.read_bytes()).digest()
+def key(q):
+    request('human-monitor-command', **{'command-line': 'sendkey '+q+' 45'})
+    time.sleep(0.095)
+def enter(line):
+    special={' ':'spc',':':'shift-semicolon','\\':'backslash','.':'dot','/':'slash'}
+    for c in line: key(special.get(c,c))
+    key('ret')
+def setup_diagnostics():
+    # Windows Setup provides Shift+F10 for deployment diagnostics.
+    key('shift-f10')
+    time.sleep(2)
+    for src,dst in [('setuperr','err'),('setupact','act')]:
+        enter('copy x:\\windows\\panther\\'+src+'.log a:\\'+dst+'.log')
+        time.sleep(1)
+    capture('diagnostics')
 def end():
     try: request('quit')
     except Exception: proc.terminate()
@@ -88,7 +103,11 @@ try:
                     (out/('stage-%03d.png'%count)).write_bytes((out/'current.png').read_bytes())
             print('time', elapsed(),'s, screen last changed at',changed,'s; disk MiB',Path('guest.img').stat().st_blocks//2048,flush=True)
             nextsnap=elapsed()+15
-            if elapsed()-changed > (135 if kvm else 255): break
+            if elapsed()>53 and Path('guest.img').stat().st_blocks==0 and elapsed()-changed>=27:
+                capture('installer')
+                setup_diagnostics()
+                break
+            if elapsed()-changed > (125 if kvm else 255): break
         time.sleep(0.35)
     if not finished:
         capture('last')
