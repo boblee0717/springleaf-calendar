@@ -1,4 +1,4 @@
-name: Inspect WES7 SP1 deployment options
+name: WES7 SP1 runtime test
 on:
   push:
     branches: [verify/wes7-sp1-232]
@@ -7,11 +7,11 @@ permissions:
 jobs:
   compatibility:
     runs-on: ubuntu-24.04
-    timeout-minutes: 16
+    timeout-minutes: 35
     strategy:
       fail-fast: false
       matrix:
-        bits: [32]
+        bits: [32, 64]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -20,5 +20,13 @@ jobs:
           sparse-checkout: |
             /Windows/compat/
             /Windows/*_windows.go
-      - name: Check Microsoft evaluation kit and release
-        run: bash Windows/compat/media.sh ${{ matrix.bits }}
+      - name: Boot isolated evaluation VM and launch published application
+        run: bash Windows/compat/boot.sh ${{ matrix.bits }}
+      - name: Save only GUI evidence and test report
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: WES7-SP1-${{ matrix.bits }}
+          path: evidence/
+          retention-days: 7
+          if-no-files-found: warn
