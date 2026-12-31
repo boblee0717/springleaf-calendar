@@ -189,7 +189,7 @@ static BOOL startApp(HWND *w) {
     report("Started SpringLeaf.exe pid=%lu",mainPid);
     *w=visibleWindow(L"SpringLeafCalendarWindow.v2",mainPid);
     CHECK(*w);
-    CHECK(label(*w,126,L"2.3.2",TRUE));
+    CHECK(label(*w,126,L"2.3.3",TRUE));
     CHECK(checkDate(*w,0));
     return TRUE;
 }

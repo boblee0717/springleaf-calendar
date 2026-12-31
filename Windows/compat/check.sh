@@ -1,18 +1,17 @@
 #!/usr/bin/env bash
-# Only evaluate the original release against Microsoft's published SP1 components.
+# Only evaluate the 2.3.3 candidate against Microsoft's published SP1 components.
 # Keep the Microsoft media and all derived binaries on the temporary build host.
 set -euo pipefail
 export bits=$1
 case "$bits" in
-  32) arch=x86; count=5; last=477352322; sha=58a8ee6fb0052fab52ab3610974a38501e121537d293707d10a827f51c9457a3 ;;
-  64) arch=x64; count=7; last=105101057; sha=07bc75483ea6a4d3a482251d4dfca15a56df334e9740bc0208b333455a3138cf ;;
+  32) arch=x86; count=5; last=477352322; sha=a1af44d49b75c14befd6652bbffb4d983869c768060ec064ab66f96fbe9b8341 ;;
+  64) arch=x64; count=7; last=105101057; sha=a48fe33ab702ea45ac1b457e94706e2d09cec1be36c00ecaecb8beb6020e7b8e ;;
   *) exit 1 ;;
 esac
 cd "$RUNNER_TEMP"
 df -h .
 if test -r /dev/kvm && test -w /dev/kvm; then echo 'KVM available'; fi
-url="https://github.com/boblee0717/springleaf-calendar/releases/download/v2.3.2/SpringLeaf-Windows7-$arch.zip"
-curl --proto '=https' --proto-redir '=https' -fsSL --retry 3 "$url" -o package.zip
+cp "$GITHUB_WORKSPACE/Windows/dist/SpringLeaf-Windows7-$arch.zip" package.zip
 echo "$sha  package.zip" | sha256sum -c -
 unzip -j package.zip '*SpringLeaf.exe'
 file SpringLeaf.exe

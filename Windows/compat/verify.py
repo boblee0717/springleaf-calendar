@@ -20,7 +20,7 @@ modules = {'user':'user32.dll', 'saverUser':'user32.dll', 'gdi':'gdi32.dll', 'sh
            'kernel':'kernel32.dll', 'advapi':'advapi32.dll', 'saveDialog':'comdlg32.dll',
            'winDLL("ntdll.dll")':'ntdll.dll', 'syscall.NewLazyDLL("kernel32.dll")':'kernel32.dll'}
 dynamic = set()
-for name in ['main','account','platform','saver','update']:
+for name in ['main','account','platform','saver','update','scale_legacy']:
     src = (Path(os.environ['GITHUB_WORKSPACE']) / 'Windows' / (name+'_windows.go')).read_text()
     pairs = re.findall(r'(\w+|winDLL\("ntdll.dll"\)|syscall.NewLazyDLL\("kernel32.dll"\))\.NewProc\("([^"]+)"\)',src)
     assert pairs and len(pairs) == src.count('.NewProc('), name

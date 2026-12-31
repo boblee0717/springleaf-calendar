@@ -16,11 +16,15 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
           persist-credentials: false
-          sparse-checkout-cone-mode: false
-          sparse-checkout: |
-            /Windows/compat/
-            /Windows/*_windows.go
-      - name: Boot isolated evaluation VM and launch published application
+      - name: Build the candidate ZIPs with the pinned Windows 7 compiler
+        run: |
+          set -eu
+          curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' https://dl.google.com/go/go1.20.14.linux-amd64.tar.gz -o "$RUNNER_TEMP/go.tar.gz"
+          echo "ff445e48af27f93f66bd949ae060d97991c83e11289009d311f25426258f9c44  $RUNNER_TEMP/go.tar.gz" | sha256sum -c -
+          tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/go.tar.gz"
+          GO120="$RUNNER_TEMP/go/bin/go" bash Windows/build-win7.sh
+          sha256sum Windows/dist/SpringLeaf-Windows7-*.zip
+      - name: Boot isolated evaluation VM and launch 2.3.3 candidate
         run: bash Windows/compat/boot.sh ${{ matrix.bits }}
       - name: Save only GUI evidence and test report
         if: always()
