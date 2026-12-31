@@ -75,7 +75,9 @@ func TestDrawHeader(t *testing.T) {
 	var last []byte
 	day := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
 	for i := 0; i < 440; i++ {
-		clear(img.Pix)
+		for k := range img.Pix {
+			img.Pix[k] = 0
+		}
 		err := drawHeader(img, day, color.RGBA{39, 31, 26, 255}, color.RGBA{172, 48, 34, 255}, color.RGBA{89, 60, 44, 255}, color.RGBA{255, 239, 209, 255})
 		if err != nil {
 			t.Fatal(err)

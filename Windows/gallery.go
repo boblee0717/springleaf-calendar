@@ -17,7 +17,6 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -80,6 +79,7 @@ type gallery struct {
 	catalog
 	starter fs.FS
 	dir     string
+	mirror  string
 	client  *http.Client
 	retry   time.Duration
 	timeout time.Duration
@@ -98,7 +98,7 @@ func newGallery(list catalog, starter fs.FS, dir string, transport http.RoundTri
 		client: &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
-var bundledCatalog = sync.OnceValues(func() (catalog, error) {
+var bundledCatalog = loadOnce(func() (catalog, error) {
 	data, err := paintings.ReadFile("data/gallery.json")
 	if err != nil {
 		return catalog{}, err
@@ -115,12 +115,14 @@ func openGallery(dir string) (*gallery, error) {
 	if err != nil {
 		return nil, err
 	}
-	return newGallery(manifest, starter, dir, nil), nil
+	store := newGallery(manifest, starter, dir, nil)
+	store.mirror = mirrorOrigin()
+	return store, nil
 }
 
 // Tests and offline export use no OS cache or network. The Windows GUI
 // explicitly supplies its user directory when starting its message loop.
-var offlineGallery = sync.OnceValues(func() (*gallery, error) { return openGallery("") })
+var offlineGallery = loadOnce(func() (*gallery, error) { return openGallery("") })
 
 func (g *gallery) cacheFile(id string) string {
 	return filepath.Join(g.dir, g.Items[id].SHA256+".jpg")
@@ -192,12 +194,17 @@ func (g *gallery) acquire(ctx context.Context) (func(), error) {
 	}
 }
 
-func (g *gallery) download(ctx context.Context, id string) (image.Image, error) {
+func (g *gallery) download(ctx context.Context, id string, mirror bool) (image.Image, error) {
 	item, ok := g.Items[id]
 	if !ok {
 		return nil, errors.New("插画未列入目录")
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, g.BaseURL+id+".jpg", nil)
+	url := g.BaseURL + id + ".jpg"
+	if mirror {
+		path := strings.Split(strings.TrimSuffix(g.BaseURL, "/art/"), "/")
+		url = g.mirror + "/art/" + path[len(path)-1] + "/" + id + ".jpg"
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -247,6 +254,17 @@ func (g *gallery) fetch(ctx context.Context, id string) (image.Image, error) {
 	if img, e := g.local(id); e == nil {
 		return img, nil
 	}
+	if g.mirror != "" {
+		attempt, stop := context.WithTimeout(ctx, g.timeout)
+		img, fetchErr := g.download(attempt, id, true)
+		stop()
+		if fetchErr == nil {
+			return img, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+	}
 	for n := 0; n < 3; n++ {
 		if n != 0 {
 			if err = sleepUntil(ctx, g.retry*time.Duration(1<<(n-1))); err != nil {
@@ -255,7 +273,7 @@ func (g *gallery) fetch(ctx context.Context, id string) (image.Image, error) {
 		}
 		attempt, stop := context.WithTimeout(ctx, g.timeout)
 		var img image.Image
-		img, err = g.download(attempt, id)
+		img, err = g.download(attempt, id, false)
 		stop()
 		if err == nil {
 			return img, nil

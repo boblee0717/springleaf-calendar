@@ -1,3 +1,5 @@
+//go:build windows && !win7
+
 package main
 
 import (
@@ -6,6 +8,8 @@ import (
 	"syscall"
 	"unsafe"
 )
+
+const uiFont = "Microsoft YaHei UI"
 
 // IDesktopWallpaper exposes the original file path and image fitting mode,
 // unlike SPI_GETDESKWALLPAPER, which may return the shell's transcoded cache.

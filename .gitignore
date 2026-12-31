@@ -7,3 +7,7 @@ __pycache__/
 *.pyc
 Previews/*.png
 Previews/*-4K.jpg
+# Signing identities never belong in source control.
+*.key
+*.p12
+*.pem

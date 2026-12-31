@@ -7,7 +7,6 @@ import (
 	"image"
 	"image/color"
 	"image/draw"
-	"sync"
 	"time"
 )
 
@@ -21,8 +20,8 @@ type calendarRow struct {
 	Colors [5]uint32
 }
 
-var loadCalendar = sync.OnceValues(func() ([]calendarRow, error) { return readCalendar("data/pages.json") })
-var loadSongs = sync.OnceValues(func() ([]calendarRow, error) { return readCalendar("data/jay/pages.json") })
+var loadCalendar = loadOnce(func() ([]calendarRow, error) { return readCalendar("data/pages.json") })
+var loadSongs = loadOnce(func() ([]calendarRow, error) { return readCalendar("data/jay/pages.json") })
 
 func readCalendar(filename string) ([]calendarRow, error) {
 	b, err := paintings.ReadFile(filename)

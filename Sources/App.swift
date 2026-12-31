@@ -10,6 +10,7 @@ private let installedSaver = localLibrary.appendingPathComponent("Screen Savers"
 private let defaultsKey = "useDailyDesktop"
 
 @MainActor final class CalendarModel: NSObject, ObservableObject {
+    let updater = UpdateController()
     private(set) var book: Almanac
     let press: Press
     private(set) var desktop: Desktop
@@ -31,6 +32,7 @@ private let defaultsKey = "useDailyDesktop"
     @Published var isToday = true
     @Published var picked = Date()
     @Published var pickingDate = false
+    @Published var showingAccount = false
     private var previewDate = Date()
     private var lastDate = ""
     private var midnight: Timer?
@@ -314,6 +316,27 @@ private let defaultsKey = "useDailyDesktop"
     }
 }
 
+private struct AccountCard: View {
+    @ObservedObject var model: CalendarModel
+    var body: some View {
+        VStack(spacing: 8) {
+            Text("BobLee 的流水账").font(.system(size: 21,weight:.semibold))
+            Text("微信扫一扫，关注公众号").font(.callout).foregroundStyle(.secondary)
+            if let url = Bundle.main.url(forResource:"OfficialAccount",withExtension:"png"),
+               let symbol = NSImage(contentsOf:url) {
+                Image(nsImage:symbol).interpolation(.none).resizable().frame(width:255,height:255)
+                    .background(Color.white).clipShape(RoundedRectangle(cornerRadius:12))
+                    .accessibilityLabel("BobLee 的流水账，微信公众号二维码")
+                    .padding(.vertical,8)
+            }
+            Button("关闭") { model.showingAccount = false }
+                .keyboardShortcut(.cancelAction).controlSize(.large)
+        }
+        .padding(.vertical,24).padding(.horizontal,32)
+        .background(Color(nsColor:.windowBackgroundColor))
+    }
+}
+
 private struct CalendarWindow: View {
     @ObservedObject var model: CalendarModel
     private let cinnabar = Color(red: 0.69, green: 0.20, blue: 0.13)
@@ -384,10 +407,17 @@ private struct CalendarWindow: View {
                 if !model.artNote.isEmpty { Button("重试") { model.show(model.picked) }.buttonStyle(.link).font(.caption) }
                 if model.desktop.canRestore { Button("还原原图", action: model.restore).buttonStyle(.link).font(.caption) }
                 if model.daily { Button("立即刷新") { model.apply(force: true) }.buttonStyle(.link).font(.caption) }
+                Button { model.showingAccount = true } label: {
+                    Label("关注公众号",systemImage:"qrcode")
+                }.buttonStyle(.plain).font(.caption).foregroundStyle(.green).fixedSize()
+                    .help("微信扫码关注 BobLee 的流水账")
+                Divider().frame(height:12).padding(.horizontal,3)
+                UpdateButton(controller:model.updater)
             }.padding(.horizontal, 24).frame(height: 39)
         }
         .frame(width: 768)
         .background(Color(nsColor: .windowBackgroundColor))
+        .sheet(isPresented:$model.showingAccount) { AccountCard(model:model) }
         .tint(cinnabar)
         .ignoresSafeArea()
     }
@@ -403,6 +433,10 @@ private struct CalendarWindow: View {
     private var alwaysShow = false
 
     static func main() {
+        if CommandLine.arguments.dropFirst().first == UpdateInstaller.argument {
+            UpdateInstaller.receive()
+            return
+        }
         let application = NSApplication.shared
         let delegate = AppDelegate()
         application.delegate = delegate
@@ -437,7 +471,20 @@ private struct CalendarWindow: View {
                         model.select(previous,checking:true)
                         guard model.leaf.entry == first.entry, ThemeStore.read() == previous else { exit(10) }
                         print("PASS two themes, original restored",previous.title)
-                        exit(0)
+                        if CommandLine.arguments.contains("--check-account") {
+                            model.showingAccount = true
+                            DispatchQueue.main.asyncAfter(deadline:.now()+0.80) { [self] in
+                                guard let sheet=window?.attachedSheet?.contentView,
+                                      let snap=sheet.bitmapImageRepForCachingDisplay(in:sheet.bounds)
+                                else {exit(11)}
+                                sheet.cacheDisplay(in:sheet.bounds,to:snap)
+                                guard let qr=snap.cgImage else {exit(12)}
+                                do {try Press.save(qr,to:URL(fileURLWithPath:"build/account.png"))} catch {print(error);exit(13)}
+                                model.showingAccount = false
+                                print("PASS account sheet",sheet.bounds)
+                                exit(0)
+                            }
+                        } else {exit(0)}
                     }
                     print("PASS view", view.bounds, "preview", first.key, "next/back", "daily", model.daily, "login", model.login, "installed", model.installed)
                 } catch { print(error); exit(6) }
@@ -449,6 +496,10 @@ private struct CalendarWindow: View {
         status.button?.toolTip = "朝夕画历"
         makeMenu()
         model.start()
+        model.updater.start()
+        if CommandLine.arguments.contains("--update-restored") {
+            model.report("新版本未能启动，已恢复原版本。", error: true)
+        }
         let event = NSAppleEventManager.shared().currentAppleEvent
         let atLogin = event?.paramDescriptor(forKeyword: AEKeyword(keyAEPropData))?.enumCodeValue == UInt32(keyAELaunchedAsLogInItem)
         if !atLogin || CommandLine.arguments.contains("--preview") || alwaysShow { openWindow() }
@@ -458,6 +509,9 @@ private struct CalendarWindow: View {
         let menu = NSMenu()
         menu.addItem(withTitle: "打开朝夕画历", action: #selector(openWindow), keyEquivalent: "o").target = self
         menu.addItem(withTitle: "屏保设置…", action: #selector(saver), keyEquivalent: "").target = self
+        let update = menu.addItem(withTitle:model.updater.title, action:#selector(checkUpdates), keyEquivalent:"")
+        update.target = self
+        model.updater.menuItem = update
         menu.addItem(.separator())
         menu.addItem(withTitle: "退出朝夕画历", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         status.menu = menu
@@ -468,6 +522,15 @@ private struct CalendarWindow: View {
         appMenu.addItem(withTitle: "退出朝夕画历", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         appItem.submenu = appMenu
         NSApp.mainMenu = mainMenu
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        model?.updater.installing == true ? .terminateCancel : .terminateNow
+    }
+
+    @objc private func checkUpdates() {
+        if window?.isVisible != true { openWindow() }
+        model.updater.action()
     }
 
     @objc private func saver() { model.openSaver() }

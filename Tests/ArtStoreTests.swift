@@ -37,7 +37,7 @@ private final class Stub: URLProtocol, @unchecked Sendable {
     override func startLoading() {
         let url = request.url!
         let name = url.deletingPathExtension().lastPathComponent
-        precondition(url.host == "raw.githubusercontent.com" && url.scheme == "https")
+        precondition((url.host == "raw.githubusercontent.com" || url.host == "mirror.example.org") && url.scheme == "https")
         precondition(request.value(forHTTPHeaderField:"Authorization") == nil &&
                      request.value(forHTTPHeaderField:"Cookie") == nil)
         Stub.lock.lock()
@@ -46,6 +46,10 @@ private final class Stub: URLProtocol, @unchecked Sendable {
         Stub.lock.unlock()
         var data = Stub.good
         var status = 200
+        if url.host == "mirror.example.org" {
+            precondition(url.path.hasPrefix("/art/") && url.pathComponents.count==4)
+            if name=="badMirror" { data[22] ^= 1 }
+        }
         switch name {
         case "offline": client!.urlProtocol(self,didFailWithError:URLError(.notConnectedToInternet)); return
         case "timeout": client!.urlProtocol(self,didFailWithError:URLError(.timedOut)); return
@@ -128,12 +132,22 @@ private final class Stub: URLProtocol, @unchecked Sendable {
         }
         func fixture(_ key:String) throws -> ArtStore {
             try ArtStore(root:tmp,cacheDirectory:tmp.appendingPathComponent(key,isDirectory:true),
-                         protocolClasses:[Stub.self],retryDelay:0.01)
+                         protocolClasses:[Stub.self],retryDelay:0.01,mirror:nil)
         }
+        items["badMirror"] = items["online"]
+        items["goodMirror"] = items["online"]
         try manifest("https://example.org/art/")
         let invalid = try? fixture("bad")
         precondition(invalid == nil)
         try manifest(prefix)
+        for bad in ["http://mirror.example.org","https://token@mirror.example.org","https://mirror.example.org/x","https://host.example?q=1","https://127.0.0.1"] { precondition(LeafMirror.parse(bad) == nil) }
+        let mirror = LeafMirror.parse("https://mirror.example.org/")
+        precondition(mirror != nil)
+        for name in ["goodMirror","badMirror"] {
+            let g=try ArtStore(root:tmp,cacheDirectory:tmp.appendingPathComponent(name),protocolClasses:[Stub.self],retryDelay:0.01,mirror:mirror)
+            precondition(run(name,on:[g]) == [true] && Stub.count(name) == (name=="goodMirror" ? 1:2))
+        }
+        print("PASS configured HTTPS origin, mirror first, corrupted mirror recovery")
         let first = try fixture("shared")
         let second = try fixture("shared")
         precondition(first.isAvailable("starter") && run("starter",on:[first]) == [true] && Stub.count("starter") == 0)

@@ -28,7 +28,11 @@ func main() {
 		dialog(0, err.Error(), 16)
 		return
 	}
+	handover := updateChild()
 	mode, owner := parseMode(exePath, os.Args[1:])
+	if handover {
+		mode = interactive
+	}
 	switch mode {
 	case fullScreen, preview:
 		err = runSaver(owner)
@@ -45,7 +49,7 @@ func main() {
 	case invalid:
 		return
 	}
-	if err := openApp(mode == login); err != nil {
+	if err := openApp(mode == login, handover); err != nil && !handover {
 		dialog(0, err.Error(), 16)
 	}
 }
@@ -76,11 +80,16 @@ const (
 	idMao
 	idJay
 	idArtStatus
+	idUpdate
+	idUpdateInfo
+	idAccount
 )
 
 type application struct {
 	desktop
 	loader                              artLoader
+	updates                             updateUI
+	account                             accountWindow
 	hwnd, instance, icon, font, taskbar uintptr
 	tray, reflecting, busy              bool
 	controls                            map[int]uintptr
@@ -307,7 +316,11 @@ func (a *application) export() error {
 	return nil
 }
 func (a *application) command(id int) error {
-	if a.busy || a.reflecting {
+	if a.busy || a.reflecting || a.updates.installing {
+		return nil
+	}
+	if a.account.hwnd != 0 && id != idExit {
+		user.NewProc("SetForegroundWindow").Call(a.account.hwnd)
 		return nil
 	}
 	a.busy = true
@@ -316,6 +329,10 @@ func (a *application) command(id int) error {
 		defer a.reflect()
 	}
 	switch id {
+	case idAccount:
+		return a.openAccount()
+	case idUpdate:
+		a.offerUpdate()
 	case idMao:
 		return a.selectTheme(choiceMao)
 	case idJay:
@@ -398,6 +415,10 @@ func (a *application) command(id int) error {
 	return nil
 }
 func (a *application) show() {
+	if a.account.hwnd != 0 {
+		user.NewProc("SetForegroundWindow").Call(a.account.hwnd)
+		return
+	}
 	user.NewProc("ShowWindow").Call(a.hwnd, 9)
 	user.NewProc("SetForegroundWindow").Call(a.hwnd)
 }
@@ -412,7 +433,7 @@ type control struct {
 
 const (
 	formW = 800
-	formH = 664
+	formH = 696
 	heroH = 450
 )
 
@@ -434,8 +455,11 @@ var widgets = []control{
 	{idRestore, 461, 558, 93, 33, "还原墙纸", "BUTTON", 0},
 	{idInstall, 562, 558, 95, 33, "安装屏保…", "BUTTON", 0},
 	{idSettings, 665, 558, 117, 33, "屏保设置…", "BUTTON", 0},
-	{idStatus, 20, 606, 648, 44, "", "STATIC", 0x80},
-	{idExit, 690, 611, 92, 31, "退出程序", "BUTTON", 0},
+	{idUpdateInfo, 20, 602, 395, 33, "当前版本 " + appVersion, "STATIC", 0x280},
+	{idAccount, 425, 602, 112, 33, "关注公众号", "BUTTON", 0},
+	{idUpdate, 545, 602, 112, 33, "检查更新", "BUTTON", 0},
+	{idExit, 665, 602, 117, 33, "退出程序", "BUTTON", 0},
+	{idStatus, 20, 646, 762, 42, "", "STATIC", 0x80},
 }
 
 func (a *application) px(x int) int { return (x*a.scale + 48) / 96 }
@@ -462,7 +486,7 @@ func (a *application) size(dpi int, first bool) {
 		work = saverRect{0, 0, 1024, 768}
 	}
 	ww, hh := int(work.right-work.left), int(work.bottom-work.top)
-	a.scale = max(60, min(dpi, (ww-24)*96/formW, (hh-56)*96/formH))
+	a.scale = max(60, min(dpi, min((ww-24)*96/formW, (hh-56)*96/formH)))
 	var outer, inner saverRect
 	user.NewProc("GetWindowRect").Call(a.hwnd, uintptr(unsafe.Pointer(&outer)))
 	user.NewProc("GetClientRect").Call(a.hwnd, uintptr(unsafe.Pointer(&inner)))
@@ -475,7 +499,7 @@ func (a *application) size(dpi int, first bool) {
 	}
 	user.NewProc("SetWindowPos").Call(a.hwnd, 0, uintptr(left), uintptr(top), uintptr(w), uintptr(h), 0x14)
 	old := a.font
-	a.font, _, _ = gdi.NewProc("CreateFontW").Call(uintptr(-a.px(15)), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wide("Microsoft YaHei UI"))))
+	a.font, _, _ = gdi.NewProc("CreateFontW").Call(uintptr(-a.px(15)), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wide(uiFont))))
 	for _, c := range widgets {
 		hwnd := a.controls[c.id]
 		sendMessage.Call(hwnd, 0x30, a.font, 1)
@@ -559,6 +583,9 @@ func (a *application) proc(hwnd, msg, wp, lp uintptr) uintptr {
 		a.paint(hwnd)
 		return 0
 	case 0x0010:
+		if a.updates.installing {
+			return 0
+		}
 		if a.Daily {
 			if a.tray {
 				user.NewProc("ShowWindow").Call(hwnd, 0)
@@ -572,7 +599,7 @@ func (a *application) proc(hwnd, msg, wp, lp uintptr) uintptr {
 	case 0x0111:
 		if wp>>16 == 0 {
 			a.fail(a.command(int(wp & 0xffff)))
-			if a.controls[idExit] != 0 && int(wp&0xffff) != idExit {
+			if a.controls[idExit] != 0 && int(wp&0xffff) != idExit && !a.updates.installing {
 				a.refreshArtwork()
 			}
 		}
@@ -587,7 +614,7 @@ func (a *application) proc(hwnd, msg, wp, lp uintptr) uintptr {
 	case dateChanged:
 		var t localClock
 		ok, _, _ := sendMessage.Call(a.controls[idDate], 0x1001, 0, uintptr(unsafe.Pointer(&t)))
-		if ok == 0 && !t.date().Equal(a.day) && !a.busy && !a.reflecting {
+		if ok == 0 && !t.date().Equal(a.day) && !a.busy && !a.reflecting && !a.updates.installing {
 			a.fail(a.browse(t.date(), false))
 			a.refreshArtwork()
 		}
@@ -599,6 +626,12 @@ func (a *application) proc(hwnd, msg, wp, lp uintptr) uintptr {
 		return 0
 	case 0x001e, 0x0113, 0x0218:
 		if len(a.controls) == len(widgets) {
+			if a.account.hwnd == 0 {
+				a.pollUpdates()
+			}
+			if a.updates.installing {
+				return 1
+			}
 			if msg != 0x0113 || wp == 1 {
 				a.updateClock()
 			}
@@ -633,10 +666,10 @@ func (a *application) proc(hwnd, msg, wp, lp uintptr) uintptr {
 	return v
 }
 
-func openApp(background bool) error {
+func openApp(background, handover bool) error {
 	class := wide(className)
 	existing, _, _ := user.NewProc("FindWindowW").Call(uintptr(unsafe.Pointer(class)), 0)
-	if existing != 0 {
+	if existing != 0 && !handover {
 		if !background {
 			user.NewProc("PostMessageW").Call(existing, showCalendar, 0, 0)
 		}
@@ -693,11 +726,7 @@ func openApp(background bool) error {
 	if err := a.createControls(); err != nil {
 		return err
 	}
-	dpi := uintptr(96)
-	if proc := user.NewProc("GetDpiForWindow"); proc.Find() == nil {
-		dpi, _, _ = proc.Call(hwnd)
-	}
-	a.size(int(dpi), true)
+	a.size(windowDPI(hwnd), true)
 	if err := a.browse(a.now, true); err != nil {
 		return err
 	}
@@ -707,12 +736,21 @@ func openApp(background bool) error {
 	if ok, _, e := user.NewProc("SetTimer").Call(hwnd, 2, 700, 0); ok == 0 {
 		return apiErr("启动插画刷新计时器", e)
 	}
+	if handover && !confirmStartup() {
+		return nil
+	}
 	a.notify(true)
 	if !background || !a.tray {
 		a.show()
 	}
 	a.updateClock()
 	a.refreshArtwork()
+	a.initUpdates()
+	defer func() {
+		if a.updates.cancel != nil {
+			a.updates.cancel()
+		}
+	}()
 	get := user.NewProc("GetMessageW")
 	translate := user.NewProc("TranslateMessage")
 	dispatch := user.NewProc("DispatchMessageW")
@@ -725,6 +763,18 @@ func openApp(background bool) error {
 		}
 		if ret == 0 {
 			return nil
+		}
+		if h := a.account.hwnd; h != 0 && (msg.hwnd == h || msg.hwnd == a.account.closeButton) {
+			if msg.message == 0x100 && (msg.wp == 0x1b || msg.wp == 0x0d) {
+				sendMessage.Call(h, 0x0010, 0, 0)
+				continue
+			}
+			if ok, _, _ := isDialog.Call(h, uintptr(unsafe.Pointer(&msg))); ok != 0 {
+				continue
+			}
+			translate.Call(uintptr(unsafe.Pointer(&msg)))
+			dispatch.Call(uintptr(unsafe.Pointer(&msg)))
+			continue
 		}
 		if msg.message == 0x100 && msg.hwnd != a.controls[idDate] && msg.hwnd != a.controls[idMao] && msg.hwnd != a.controls[idJay] && (msg.wp == 0x25 || msg.wp == 0x27) {
 			if msg.wp == 0x25 {

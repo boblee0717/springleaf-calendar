@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"image"
 	"io"
-	"sync"
 )
 
 // An immutable atlas of repeated shapes preserves the original pre-rendered
@@ -30,7 +29,7 @@ type textCatalog struct {
 }
 
 var invalidText = errors.New("画历文字图层损坏")
-var readTextCatalog = sync.OnceValues(func() (*textCatalog, error) {
+var readTextCatalog = loadOnce(func() (*textCatalog, error) {
 	var c textCatalog
 	if err := json.Unmarshal(textMap, &c); err != nil {
 		return nil, err

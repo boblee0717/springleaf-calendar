@@ -16,6 +16,7 @@ final class ArtStore: @unchecked Sendable {
     }
     private let items: [String: Item]
     private let base: URL
+    private let mirror: URL?
     private let starter: URL
     private let directory: URL
     private let protocols: [AnyClass]?
@@ -33,7 +34,7 @@ final class ArtStore: @unchecked Sendable {
     private static let limit = 62
 
     init(root: URL, cacheDirectory: URL? = nil, protocolClasses: [AnyClass]? = nil,
-         retryDelay: TimeInterval = 1) throws {
+         retryDelay: TimeInterval = 1, mirror: URL? = LeafMirror.origin) throws {
         let manifest = try JSONDecoder().decode(Gallery.self,
             from: Data(contentsOf: root.appendingPathComponent("gallery.json")))
         guard manifest.baseURL.range(
@@ -48,6 +49,7 @@ final class ArtStore: @unchecked Sendable {
             }) else { throw CocoaError(.fileReadCorruptFile) }
 
         self.base = base
+        self.mirror = mirror.flatMap { LeafMirror.parse($0.absoluteString) }
         items = manifest.items
         starter = root.appendingPathComponent("Art", isDirectory: true)
         directory = cacheDirectory ?? fm.urls(for: .cachesDirectory, in: .userDomainMask)[0]
@@ -119,16 +121,22 @@ final class ArtStore: @unchecked Sendable {
                 return
             }
             state.pending[file] = [completion]
-            fetch(name, item: item, retry: true)
+            fetch(name, item: item, retry: true, fromMirror: mirror != nil)
         }
     }
 
-    private func fetch(_ name: String, item: Item, retry: Bool) {
+    private func fetch(_ name: String, item: Item, retry: Bool, fromMirror: Bool = false) {
         let state = Self.transfers
-        let url = base.appendingPathComponent("\(name).jpg")
+        let commit = base.deletingLastPathComponent().lastPathComponent
+        let source = fromMirror ? mirror?.appendingPathComponent("art/\(commit)") : nil
+        let url = (source ?? base).appendingPathComponent("\(name).jpg")
         let file = cached(item)
         ArtDownload(limit: item.bytes) { [self] data, transient in
             state.queue.async { [self] in
+                if fromMirror, data.flatMap({ decode($0, item:item) }) == nil {
+                    fetch(name, item:item, retry:true)
+                    return
+                }
                 if retry && transient {
                     state.queue.asyncAfter(deadline: .now() + retryDelay) { [self] in
                         fetch(name, item: item, retry: false)

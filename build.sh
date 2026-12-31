@@ -7,7 +7,7 @@ app="$stage/朝夕画历.app"
 saver="$stage/朝夕画历.saver"
 arch=$(uname -m)
 flags=(-target "${arch}-apple-macosx14.0" -module-cache-path "$PWD/build/ModuleCache" -swift-version 5 -O -warnings-as-errors)
-shared=(Sources/ArtStore.swift Sources/Almanac.swift Sources/Theme.swift Sources/Edition.swift Sources/Print.swift)
+shared=(Sources/Mirror.swift Sources/ArtStore.swift Sources/Almanac.swift Sources/Theme.swift Sources/Edition.swift Sources/Print.swift)
 mkdir -p "$saver/Contents/MacOS" "$saver/Contents/Resources"
 cp Resources/Saver.plist "$saver/Contents/Info.plist"
 cp -R Resources/Art Resources/gallery.json Resources/songs.json Resources/quotes.json Resources/Sources.md "$saver/Contents/Resources/"
@@ -22,9 +22,9 @@ clang -Wall -Wextra -Werror -fobjc-arc -framework ScreenSaver -framework AppKit 
 if [[ "${1:-}" != "--saver-only" ]]; then
     mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
     cp Resources/App.plist "$app/Contents/Info.plist"
-    cp Resources/AppIcon.icns "$app/Contents/Resources/"
+    cp Resources/AppIcon.icns Resources/OfficialAccount.png Resources/UpdateKey.txt "$app/Contents/Resources/"
     cp -R "$saver" "$app/Contents/Resources/"
-    swiftc "${flags[@]}" "${shared[@]}" Sources/Desktop.swift Sources/App.swift -o "$app/Contents/MacOS/SpringLeaf"
+    swiftc "${flags[@]}" "${shared[@]}" Sources/Desktop.swift Sources/Update*.swift Sources/App.swift -o "$app/Contents/MacOS/SpringLeaf"
     codesign --force --sign - "$app"
     codesign --verify --deep --strict "$app"
 fi

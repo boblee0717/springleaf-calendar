@@ -10,7 +10,6 @@ import (
 	"image/draw"
 	"image/png"
 	"strconv"
-	"sync"
 	"time"
 )
 
@@ -31,7 +30,7 @@ type dateMasks struct {
 	alpha  *image.Alpha
 }
 
-var readDateMasks = sync.OnceValues(func() (*dateMasks, error) {
+var readDateMasks = loadOnce(func() (*dateMasks, error) {
 	var h dateMasks
 	if err := json.Unmarshal(headerIndex, &h); err != nil {
 		return nil, err

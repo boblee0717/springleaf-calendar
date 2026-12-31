@@ -1,4 +1,4 @@
-// Regenerate with "go run ./internal/winres -version 2.2.0" from Windows/.
+// Regenerate with "go run ./internal/winres -version 2.3.0" from Windows/.
 // Source PNGs are checked in under ../Tools/Leaf.iconset.
 // Only the Go standard library is needed. See Microsoft's PE Format (.rsrc),
 // Application Manifests and VS_VERSIONINFO specifications for the layouts.
@@ -106,7 +106,7 @@ type resourceType struct {
 	items []item
 }
 
-func load(iconDir, version string) []resourceType {
+func load(iconDir, version string, legacy bool) []resourceType {
 	sizes := []int{16, 32, 128, 256}
 	group := packed([]uint16{0, 1, uint16(len(sizes))})
 	var icons []item
@@ -128,12 +128,17 @@ func load(iconDir, version string) []resourceType {
 	desc := utf16.Encode([]rune(title))
 	names := packed(uint16(0), uint16(len(desc)), desc, [14]uint16{})
 	info, full := versionData(version)
+	xml := fmt.Sprintf(manifest, full)
+	if legacy {
+		xml = strings.Replace(xml, "{8e0f7a12-bfb3-4fe8-b9a5-48fd50a15a9a}", "{35138b9a-5d96-4fbd-8e2d-a2440225f93a}", 1)
+		xml = strings.Replace(xml, ">true/pm<", ">true<", 1)
+	}
 	return []resourceType{
 		{3, icons},
 		{6, []item{{1, names}}},
 		{14, []item{{1, group}}},
 		{16, []item{{1, info}}},
-		{24, []item{{1, []byte(fmt.Sprintf(manifest, full))}}},
+		{24, []item{{1, []byte(xml)}}},
 	}
 }
 
@@ -200,9 +205,12 @@ func object(data []byte, offsets []uint32, machine, addr32nb uint16) []byte {
 
 func main() {
 	dir := flag.String("icons", "../Tools/Leaf.iconset", "source PNG icon set")
-	version := flag.String("version", "2.2.0", "application version")
+	version := flag.String("version", "2.3.0", "application version")
+	legacy := flag.Bool("win7", false, "use Windows 7 application context")
+	out := flag.String("out", ".", "resource output directory")
 	flag.Parse()
-	data, offsets := section(load(*dir, *version))
+	check(os.MkdirAll(*out, 0755))
+	data, offsets := section(load(*dir, *version, *legacy))
 	for _, arch := range []struct {
 		name           string
 		machine, reloc uint16
@@ -211,7 +219,10 @@ func main() {
 		{"amd64", pe.IMAGE_FILE_MACHINE_AMD64, 3},
 		{"arm64", pe.IMAGE_FILE_MACHINE_ARM64, 2},
 	} {
-		path := "resources_windows_" + arch.name + ".syso"
+		if *legacy && arch.name == "arm64" {
+			continue
+		}
+		path := filepath.Join(*out, "resources_windows_"+arch.name+".syso")
 		b := object(data, offsets, arch.machine, arch.reloc)
 		check(os.WriteFile(path, b, 0644))
 		fmt.Println(path, len(b), "bytes")

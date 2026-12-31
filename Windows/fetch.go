@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"slices"
 	"time"
 )
 
@@ -51,6 +50,15 @@ func (g *gallery) fullPage(ctx context.Context, key artRequest) (*dib, error) {
 	return makeDIB(page), nil
 }
 
+func includesRequest(wanted []artRequest, key artRequest) bool {
+	for _, request := range wanted {
+		if request == key {
+			return true
+		}
+	}
+	return false
+}
+
 // Called by the window timer and on page changes. Never wait here for HTTP,
 // locks, decoding, rendering, or completion of an obsolete request.
 func (l *artLoader) poll(now time.Time, wanted ...artRequest) *artResult {
@@ -59,7 +67,7 @@ func (l *artLoader) poll(now time.Time, wanted ...artRequest) *artResult {
 		case result := <-l.done:
 			l.stop()
 			l.stop, l.done, l.active = nil, nil, artRequest{}
-			if !slices.Contains(wanted, result.key) || errors.Is(result.err, context.Canceled) {
+			if !includesRequest(wanted, result.key) || errors.Is(result.err, context.Canceled) {
 				break
 			}
 			if result.err != nil {
@@ -69,7 +77,7 @@ func (l *artLoader) poll(now time.Time, wanted ...artRequest) *artResult {
 				return &result
 			}
 		default:
-			if !slices.Contains(wanted, l.active) {
+			if !includesRequest(wanted, l.active) {
 				l.stop()
 			}
 			return nil

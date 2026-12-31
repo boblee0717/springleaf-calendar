@@ -45,6 +45,22 @@ func apiErr(action string, err error) error {
 	return fmt.Errorf("%s失败。%w", action, err)
 }
 
+// Windows 7 supplies system DPI through GDI. GetDpiForWindow is optional.
+func windowDPI(hwnd uintptr) int {
+	if proc := user.NewProc("GetDpiForWindow"); proc.Find() == nil {
+		if dpi, _, _ := proc.Call(hwnd); dpi != 0 {
+			return int(dpi)
+		}
+	}
+	if dc, _, _ := user.NewProc("GetDC").Call(0); dc != 0 {
+		defer user.NewProc("ReleaseDC").Call(0, dc)
+		if dpi, _, _ := gdi.NewProc("GetDeviceCaps").Call(dc, 88); dpi != 0 {
+			return int(dpi)
+		} // LOGPIXELSX
+	}
+	return 96
+}
+
 func (d *dib) draw(dc uintptr, x, y, w, h int) {
 	if d == nil || len(d.data) == 0 || w <= 0 || h <= 0 {
 		return

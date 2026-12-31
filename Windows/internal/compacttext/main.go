@@ -166,7 +166,7 @@ func (b *book) encode() []byte {
 	packed := make([][]byte, len(b.tiles))
 	tasks := make(chan int, 32)
 	var wg sync.WaitGroup
-	for range min(6, runtime.GOMAXPROCS(0)) {
+	for i := 0; i < 6 && i < runtime.GOMAXPROCS(0); i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

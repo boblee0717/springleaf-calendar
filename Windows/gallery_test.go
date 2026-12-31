@@ -11,7 +11,6 @@ import (
 	"image/jpeg"
 	"io"
 	"io/fs"
-	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -38,7 +37,12 @@ func fixture(t *testing.T) (*gallery, artRequest, []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	library.Items = maps.Clone(library.Items)
+	library.mirror = ""
+	items := make(map[string]artwork, len(library.Items))
+	for id, entry := range library.Items {
+		items[id] = entry
+	}
+	library.Items = items
 	rows, err := loadSongs()
 	if err != nil {
 		t.Fatal(err)
@@ -89,7 +93,7 @@ func TestSingleDownloadAndAtomicCache(t *testing.T) {
 	other := *g
 	done := make(chan error, 2)
 	for _, lib := range []*gallery{g, &other} {
-		go func() { _, err := lib.fetch(context.Background(), key.Art); done <- err }()
+		go func(store *gallery) { _, err := store.fetch(context.Background(), key.Art); done <- err }(lib)
 	}
 	for i := 0; i < 2; i++ {
 		if err := <-done; err != nil {
