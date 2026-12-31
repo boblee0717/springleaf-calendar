@@ -4,9 +4,9 @@
 
 **[下载最新版本](https://github.com/boblee0717/springleaf-calendar/releases/latest)**　·　[Windows 使用说明](Windows/README.md)　·　[配置国内镜像](Deploy/README.md)　·　[查看独立图库](https://github.com/boblee0717/springleaf-calendar/tree/gallery-v1/art)
 
-| 毛泽东语录 · 1 月 1 日 | 周杰伦 · 2 月 1 日 |
+| 毛泽东语录 · 1 月 1 日　[原图](Previews/jan-01.jpg) | 周杰伦 · 2 月 1 日　[原图](Previews/feb-01.jpg) |
 | --- | --- |
-| ![娄山关](Previews/jan-01.jpg) | ![园游会](Previews/feb-01.jpg) |
+| ![娄山关](https://cdn.jsdelivr.net/gh/boblee0717/springleaf-calendar@897e815e26b3a1b85eedc920bce3954eabb83eea/Previews/jan-01.webp) | ![园游会](https://cdn.jsdelivr.net/gh/boblee0717/springleaf-calendar@897e815e26b3a1b85eedc920bce3954eabb83eea/Previews/feb-01.webp) |
 
 ## 下载
 
