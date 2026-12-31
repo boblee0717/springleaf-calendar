@@ -91,6 +91,7 @@ type application struct {
 	account                             accountWindow
 	hwnd, instance, icon, font, taskbar uintptr
 	tray, reflecting, busy              bool
+	ready, minimized, returnToday       bool
 	controls                            map[int]uintptr
 	scale                               int
 	now, day                            time.Time
@@ -100,7 +101,9 @@ type application struct {
 }
 
 func (a *application) text(id int, s string) {
-	user.NewProc("SetWindowTextW").Call(a.controls[id], uintptr(unsafe.Pointer(wide(s))))
+	if hwnd := a.controls[id]; hwnd != 0 {
+		user.NewProc("SetWindowTextW").Call(hwnd, uintptr(unsafe.Pointer(wide(s))))
+	}
 }
 func (a *application) status(note string) { a.text(idStatus, note) }
 func (a *application) fail(err error) {
@@ -148,12 +151,17 @@ func (a *application) reflect() {
 	a.enable(idRestore, a.Original != "")
 	a.enable(idToday, !a.day.Equal(a.now))
 	a.enable(idSave, a.page != nil)
-	a.enable(idApply, a.page != nil)
+	a.enable(idApply, a.page != nil && a.settingsErr == nil)
+	a.enable(idDaily, a.settingsErr == nil)
 	a.text(idSource, sourceLabel(a.Theme))
 	a.enable(idSource, validArticle(themedSource(a.day, a.Theme)))
 	// The date is a display of the selected page. Reading the system date
 	// and advancing the wallpaper never requires a common-control DLL.
-	a.text(idDate, a.day.Format("2006 年 01 月 02 日"))
+	if a.controls[idDate] != 0 {
+		a.text(idDate, a.day.Format("2006 年 01 月 02 日"))
+	} else {
+		user.NewProc("SetWindowTextW").Call(a.hwnd, uintptr(unsafe.Pointer(wide(title+" · "+a.day.Format(dayFormat)))))
+	}
 	installed, _ := stringValue(`Control Panel\Desktop`, "SCRNSAVE.EXE")
 	if samePath(installed, saverFile(a.dir)) {
 		a.text(idInstall, "更新屏保…")
@@ -195,12 +203,13 @@ func (a *application) refreshArtwork() {
 }
 
 func (a *application) selectTheme(theme string) error {
-	now := today()
-	frame, err := a.changeTheme(theme, a.day, now, a.loader.library.localFrame)
+	frame, err := a.changeTheme(theme, a.day, a.now, a.loader.library.localFrame)
 	if frame == nil {
+		if err == nil {
+			a.updateDaily(a.now)
+		}
 		return err
 	}
-	a.now = now
 	a.page = frame
 	a.attempts, a.checks = 0, 0
 	a.retryAt = time.Time{}
@@ -208,7 +217,9 @@ func (a *application) selectTheme(theme string) error {
 	if err != nil {
 		return err
 	}
-	if a.Daily {
+	if a.settingsErr != nil {
+		a.status(settingsWarning)
+	} else if a.Daily {
 		a.status("已切换到「" + themeName(a.Theme) + "」，桌面与屏保使用今天的画历。")
 	} else {
 		a.status("已切换到「" + themeName(a.Theme) + "」，屏保同步使用此主题。桌面保持不变。")
@@ -227,7 +238,9 @@ func (a *application) browse(day time.Time, force bool) error {
 	a.day = day
 	a.page = frame
 	user.NewProc("InvalidateRect").Call(a.hwnd, 0, 0)
-	if !day.Equal(a.now) {
+	if a.settingsErr != nil {
+		a.status(settingsWarning)
+	} else if !day.Equal(a.now) {
 		a.status("正在预览 " + day.Format(dayFormat) + "，翻页不会更改当前墙纸。")
 	} else if a.Daily {
 		a.status("每日桌面已开启，关闭窗口后在通知区域运行。")
@@ -236,9 +249,33 @@ func (a *application) browse(day time.Time, force bool) error {
 	}
 	return nil
 }
-func (a *application) showToday() error {
-	a.now = today()
-	return a.browse(a.now, true)
+
+const settingsWarning = "无法读取设置，已保留原文件。当前仅预览，修复设置后请重启。"
+
+// Read the clock before page actions as well as on timers. A theme
+// switch just after midnight must not make yesterday the new preview.
+func (a *application) syncPage(day time.Time) error {
+	changed := !day.Equal(a.now)
+	if changed {
+		a.attempts, a.checks = 0, 0
+		a.retryAt = time.Time{}
+	}
+	if changed || a.page == nil || (a.returnToday && !day.Equal(a.day)) {
+		previous := a.now
+		a.now = day
+		if err := a.browse(day, true); err != nil {
+			a.now = previous
+			return err
+		}
+	}
+	a.returnToday = false
+	return nil
+}
+
+func (a *application) followToday() {
+	// Preserve a wake or clock change received during a modal operation.
+	a.returnToday = true
+	a.updateClock()
 }
 
 func (a *application) updateClock() {
@@ -248,22 +285,19 @@ func (a *application) updateClock() {
 // Refresh from the local civil day on startup, a timer, clock changes and resume.
 // Never use the preview page as the clock for the daily wallpaper.
 func (a *application) updateAt(day time.Time) {
-	if a.busy {
+	if a.busy || a.updates.installing {
 		return
 	}
 	a.busy = true
 	defer func() { a.busy = false }()
-	changed := !day.Equal(a.now)
-	if changed {
-		a.attempts, a.checks = 0, 0
-		a.retryAt = time.Time{}
-		a.now = day
-		if err := a.browse(day, true); err != nil {
-			a.now = time.Time{}
-			a.status("换页失败，稍后自动重试。")
-			return
-		}
+	if err := a.syncPage(day); err != nil {
+		a.status("换页失败，稍后自动重试。")
+		return
 	}
+	a.updateDaily(day)
+}
+
+func (a *application) updateDaily(day time.Time) {
 	if a.Pending && a.checks < 3 && a.LastDay == day.Format(dayFormat) {
 		a.checks++
 		if a.verifyWallpaper(a.LastFile) == nil {
@@ -333,10 +367,27 @@ func (a *application) command(id int) error {
 		user.NewProc("SetForegroundWindow").Call(a.account.hwnd)
 		return nil
 	}
+	if a.settingsErr != nil && (id == idDaily || id == idApply || id == idRestore) {
+		return a.settingsErr
+	}
+	switch id {
+	case idOpen:
+		a.show()
+		return nil
+	case idToday:
+		a.followToday()
+		return nil
+	}
 	a.busy = true
 	defer func() { a.busy = false }()
 	if id != idExit {
 		defer a.reflect()
+	}
+	switch id {
+	case idMao, idJay, idPrev, idNext, idSave, idSource, idApply:
+		if err := a.syncPage(today()); err != nil {
+			return err
+		}
 	}
 	switch id {
 	case idAccount:
@@ -351,8 +402,6 @@ func (a *application) command(id int) error {
 		return a.browse(a.day.AddDate(0, 0, -1), false)
 	case idNext:
 		return a.browse(a.day.AddDate(0, 0, 1), false)
-	case idToday:
-		return a.showToday()
 	case idSave:
 		return a.export()
 	case idSource:
@@ -367,7 +416,7 @@ func (a *application) command(id int) error {
 	case idApply:
 		a.checks = 0
 		// A deliberate one-time selection is kept through the current day.
-		if err := a.apply(today(), a.page, a.Daily); err != nil {
+		if err := a.apply(a.now, a.page, a.Daily); err != nil {
 			return err
 		}
 		a.status("已将 " + a.day.Format(dayFormat) + " 的画历设为墙纸。")
@@ -375,8 +424,8 @@ func (a *application) command(id int) error {
 		a.attempts, a.checks = 0, 0
 		a.retryAt = time.Time{}
 		if a.ticked(idDaily) {
-			a.now = today()
-			if err := a.browse(a.now, false); err != nil {
+			a.returnToday = true
+			if err := a.syncPage(today()); err != nil {
 				return err
 			}
 			if err := a.apply(a.now, a.page, true); err != nil {
@@ -416,8 +465,6 @@ func (a *application) command(id int) error {
 		return showSaverSettings()
 	case idPreview:
 		return launch(exePath, "/s")
-	case idOpen:
-		a.show()
 	case idExit:
 		user.NewProc("DestroyWindow").Call(a.hwnd)
 	}
@@ -430,10 +477,8 @@ func (a *application) show() {
 	}
 	// Opening a hidden window starts at the current local date, even if
 	// the user had previously browsed another day before minimizing it.
-	if !a.updates.installing && !a.day.Equal(today()) {
-		if err := a.showToday(); err != nil {
-			a.status(err.Error())
-		}
+	if a.ready {
+		a.followToday()
 	}
 	user.NewProc("ShowWindow").Call(a.hwnd, 9)
 	user.NewProc("SetForegroundWindow").Call(a.hwnd)
@@ -488,6 +533,10 @@ func (a *application) createControls() error {
 		hwnd, _, e := user.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(wide(c.kind))), uintptr(unsafe.Pointer(wide(c.text))), style,
 			0, 0, 1, 1, a.hwnd, uintptr(c.id), a.instance, 0)
 		if hwnd == 0 {
+			if c.kind == "STATIC" {
+				// Labels are optional. The rendered page has its own date.
+				continue
+			}
 			return apiErr(fmt.Sprintf("创建控件 %d", c.id), e)
 		}
 		a.controls[c.id] = hwnd
@@ -517,6 +566,9 @@ func (a *application) size(dpi int, first bool) {
 	a.font, _, _ = gdi.NewProc("CreateFontW").Call(uintptr(-a.px(15)), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wide(uiFont))))
 	for _, c := range widgets {
 		hwnd := a.controls[c.id]
+		if hwnd == 0 {
+			continue
+		}
 		sendMessage.Call(hwnd, 0x30, a.font, 1)
 		user.NewProc("MoveWindow").Call(hwnd, uintptr(a.px(c.x)), uintptr(a.px(c.y)), uintptr(a.px(c.w)), uintptr(a.px(c.h)), 1)
 	}
@@ -583,9 +635,16 @@ func (a *application) popup() {
 		a.fail(a.command(int(choice)))
 	}
 }
+
+// PBT_APMRESUMECRITICAL, PBT_APMRESUMESUSPEND, PBT_APMRESUMEAUTOMATIC.
+func isResumeEvent(wp uintptr) bool {
+	return wp == 6 || wp == 7 || wp == 18
+}
+
 func (a *application) proc(hwnd, msg, wp, lp uintptr) uintptr {
 	switch msg {
 	case 0x0002: // WM_DESTROY
+		a.ready = false
 		if a.tray {
 			a.notify(false)
 		}
@@ -594,6 +653,12 @@ func (a *application) proc(hwnd, msg, wp, lp uintptr) uintptr {
 		}
 		user.NewProc("PostQuitMessage").Call(0)
 		return 0
+	case 0x0005: // WM_SIZE
+		restored := a.minimized && wp == 0
+		a.minimized = wp == 1
+		if a.ready && restored {
+			a.followToday()
+		}
 	case 0x000f:
 		a.paint(hwnd)
 		return 0
@@ -620,26 +685,33 @@ func (a *application) proc(hwnd, msg, wp, lp uintptr) uintptr {
 		}
 		return 0
 	case 0x02e0:
-		if len(a.controls) == len(widgets) {
+		if a.ready {
 			a.size(int(wp&0xffff), false)
 		}
 		return 0
-	case 0x001e, 0x0113, 0x0218:
-		if len(a.controls) == len(widgets) {
+	case 0x001e, 0x0113, 0x0218: // WM_TIMECHANGE, WM_TIMER, WM_POWERBROADCAST
+		if a.ready {
+			if msg == 0x0218 && !isResumeEvent(wp) {
+				return 1
+			}
+			if msg != 0x0113 {
+				a.returnToday = true
+			}
 			if a.account.hwnd == 0 {
 				a.pollUpdates()
 			}
 			if a.updates.installing {
 				return 1
 			}
-			if msg != 0x0113 || wp == 1 {
+			if a.returnToday || wp == 1 {
 				a.updateClock()
 			}
 			a.refreshArtwork()
 		}
 		return 1
 	case 0x001c:
-		if wp != 0 && !a.busy && len(a.controls) == len(widgets) {
+		if wp != 0 && !a.busy && a.ready {
+			a.updateClock()
 			a.reflect()
 		}
 	case trayCallback:
@@ -681,10 +753,7 @@ func openApp(background, handover bool) error {
 	}
 	a := &application{controls: make(map[int]uintptr), scale: 96}
 	a.dir = dir
-	a.loader, err = newArtLoader(filepath.Join(dir, "art"))
-	if err != nil {
-		return err
-	}
+	a.loader = newArtLoader(filepath.Join(dir, "art"))
 	defer a.loader.close()
 	a.get = getWallpaper
 	a.set = setWallpaper
@@ -698,18 +767,21 @@ func openApp(background, handover bool) error {
 	}
 	release := initWallpaper(&a.desktop)
 	defer release()
+	// Unreadable settings put the desktop in read-only preview mode.
 	if err := a.load(); err != nil {
-		return err
+		background = false
 	}
 	if err := a.createMainWindow(class); err != nil {
 		return err
 	}
 	hwnd := a.hwnd
-	if ok, _, e := user.NewProc("SetTimer").Call(hwnd, 1, 10000, 0); ok == 0 {
+	// Both timers poll for artwork. If Windows allows only one, it can
+	// still handle both jobs.
+	timer := user.NewProc("SetTimer")
+	if ok, _, _ := timer.Call(hwnd, 1, 10000, 0); ok != 0 {
+		timer.Call(hwnd, 2, 700, 0)
+	} else if ok, _, e := timer.Call(hwnd, 1, 700, 0); ok == 0 {
 		return apiErr("启动换页计时器", e)
-	}
-	if ok, _, e := user.NewProc("SetTimer").Call(hwnd, 2, 700, 0); ok == 0 {
-		return apiErr("启动插画刷新计时器", e)
 	}
 	if handover && !confirmStartup() {
 		return nil
@@ -791,5 +863,9 @@ func (a *application) createMainWindow(class *uint16) error {
 		return err
 	}
 	a.size(windowDPI(hwnd), true)
-	return a.showToday()
+	if err := a.syncPage(today()); err != nil {
+		return err
+	}
+	a.ready = true
+	return nil
 }

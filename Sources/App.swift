@@ -30,23 +30,33 @@ private let defaultsKey = "useDailyDesktop"
 
     @Published var warning = false
     @Published var isToday = true
-    @Published var picked = Date()
-    @Published var pickingDate = false
     @Published var showingAccount = false
-    private var previewDate = Date()
-    private var lastDate = ""
+    private(set) var previewDate: Date
+    private let clock: () -> Date
+    private let displays: @MainActor () -> [DisplayTarget]
+    private var lastDate: String
+    private var wantsToday = false
+    private var dayCheck: Timer?
     private var midnight: Timer?
     private var retry: Timer?
     private var pending: DispatchWorkItem?
     private var attempt = 0
     private var lastScreens = ""
 
-    init(resourceRoot: URL = saverBundle.appendingPathComponent("Contents/Resources"), artwork: ArtStore? = nil) {
+    init(resourceRoot: URL = saverBundle.appendingPathComponent("Contents/Resources"), artwork: ArtStore? = nil,
+         clock: @escaping () -> Date = Date.init, displays: (@MainActor () -> [DisplayTarget])? = nil,
+         desktopFolder: URL? = nil) {
+        self.clock = clock
+        self.displays = displays ?? { DisplayTarget.screens() }
+        let now = clock()
+        previewDate = now
         do {
             book = try Almanac(root: resourceRoot, selection: ThemeStore.read(), gallery: artwork)
             press = Press(book)
-            leaf = book.page()
-            let path = localLibrary.appendingPathComponent("Application Support/朝夕画历", isDirectory: true)
+            let first = book.page(now)
+            leaf = first
+            lastDate = first.key
+            let path = desktopFolder ?? localLibrary.appendingPathComponent("Application Support/朝夕画历", isDirectory: true)
             desktop = Desktop(book: book, folder: path)
         } catch {
             NSAlert(error: error).runModal()
@@ -54,7 +64,7 @@ private let defaultsKey = "useDailyDesktop"
         }
         super.init()
         refreshSettings()
-        show(Date())
+        show(clock())
     }
 
     func refreshSettings() {
@@ -77,32 +87,61 @@ private let defaultsKey = "useDailyDesktop"
                       NSWorkspace.sessionDidBecomeActiveNotification, NSWorkspace.activeSpaceDidChangeNotification] {
             space.addObserver(self, selector: #selector(resume), name: event, object: nil)
         }
-        update()
+        // A sleep or clock adjustment can skip the midnight timer and its notifications.
+        dayCheck?.invalidate()
+        let timer = Timer(timeInterval: 30, target: self, selector: #selector(checkDay), userInfo: nil, repeats: true)
+        timer.tolerance = 3
+        dayCheck = timer
+        RunLoop.main.add(timer, forMode: .common)
+        synchronizeDate(returnToToday: true)
     }
 
-    @objc private func resume() {
+    @objc private func resume(_ notification: Notification) {
+        // A display/Space change often follows a wake. Coalescing the two
+        // must not discard the wake, or cancel a deliberate preview on its own.
+        if notification.name != NSApplication.didChangeScreenParametersNotification &&
+           notification.name != NSWorkspace.activeSpaceDidChangeNotification {
+            wantsToday = true
+        }
         pending?.cancel()
-        let item = DispatchWorkItem { [weak self] in self?.update() }
+        let item = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            self.synchronizeDate(returnToToday: self.wantsToday)
+            self.wantsToday = false
+        }
         pending = item
         DispatchQueue.main.asyncAfter(deadline: .now() + 2, execute: item)
+    }
+
+    @objc func checkDay() {
+        guard book.page(clock()).key != lastDate else { return }
+        synchronizeDate()
     }
 
     private func schedule(_ now: Date) {
         midnight?.invalidate()
         guard let next = Leaf.calendar().dateInterval(of: .day, for: now)?.end else { return }
-        let timer = Timer(fireAt: next.addingTimeInterval(0.5), interval: 0,
-                          target: self, selector: #selector(update), userInfo: nil, repeats: false)
+        let timer = Timer(fire: next.addingTimeInterval(0.5), interval: 0, repeats: false) { [weak self] _ in
+            Task { @MainActor in self?.synchronizeDate() }
+        }
         midnight = timer
         RunLoop.main.add(timer, forMode: .common)
     }
 
-    @objc private func update() {
-        let now = Date()
+    func synchronizeDate(returnToToday: Bool = false) {
+        let now = clock()
         let key = book.page(now).key
-        let screens = DisplayTarget.screens()
+        let screens = displays()
         let layout = screens.map { "\($0.key)-\($0.width)x\($0.height)" }.joined()
         schedule(now)
-        if key != lastDate { show(now) } else if !artNote.isEmpty { loadPreviewIfNeeded() }
+        if key != lastDate || (returnToToday && (!isToday || leaf.key != key)) {
+            show(now)
+        } else {
+            // When changing zones the civil day can stay the same even
+            // though the previous preview instant now falls on another day.
+            if returnToToday { previewDate = now }
+            if !artNote.isEmpty { loadPreviewIfNeeded() }
+        }
         let changed = lastDate != key || lastScreens != layout
         lastDate = key
         lastScreens = layout
@@ -115,6 +154,10 @@ private let defaultsKey = "useDailyDesktop"
         previewRequest?.cancel()
         artNote = ""
         let name = leaf.artwork
+        guard book.gallery.contains(name) else {
+            artNote = "插画清单不完整，已保留日期和文字。请重新安装以恢复插画。"
+            return
+        }
         guard !book.gallery.isAvailable(name) else { return }
         artNote = "正在从 GitHub 载入插画，暂用本地底图…"
         let request = DispatchWorkItem { [weak self] in
@@ -126,13 +169,13 @@ private let defaultsKey = "useDailyDesktop"
     }
 
     private func fetch(_ name: String) {
-        guard waitingForArt.insert(name).inserted else { return }
+        guard book.gallery.contains(name), waitingForArt.insert(name).inserted else { return }
         book.gallery.request(name) { [weak self] ok in
             guard let self else { return }
             self.waitingForArt.remove(name)
             let current = self.leaf.artwork == name
             let desktopNeedsIt = self.daily && self.waitingDesktop == name &&
-                                  self.book.page().artwork == name
+                                  self.book.page(self.clock()).artwork == name
             guard current || desktopNeedsIt else { return }
             if ok {
                 if current { self.show(self.previewDate) }
@@ -151,7 +194,7 @@ private let defaultsKey = "useDailyDesktop"
                 guard let self else { return }
                 self.retryArtwork = nil
                 if !self.artNote.isEmpty { self.fetch(self.leaf.artwork) }
-                if self.daily, let name = self.waitingDesktop, name == self.book.page().artwork {
+                if self.daily, let name = self.waitingDesktop, name == self.book.page(self.clock()).artwork {
                     self.fetch(name)
                 }
             }
@@ -165,8 +208,7 @@ private let defaultsKey = "useDailyDesktop"
             picture = image
             leaf = candidate
             previewDate = date
-            picked = date
-            isToday = candidate.key == book.page().key
+            isToday = candidate.key == book.page(clock()).key
             loadPreviewIfNeeded()
         } catch { report(error.localizedDescription, error: true) }
     }
@@ -175,12 +217,17 @@ private let defaultsKey = "useDailyDesktop"
         guard new != selection else { return }
         do {
             let next = try Almanac(root: book.root, selection: new, gallery: book.gallery)
-            let page = next.page(previewDate)
+            let now = clock()
+            let today = next.page(now)
+            let date = lastDate == today.key ? previewDate : now
+            let page = next.page(date)
             let image = try press.render(page, width: 1600, height: 900)
             if !checking { try ThemeStore.save(new) }
             book = next
             desktop = Desktop(book: next, folder: desktop.folder)
             selection = new
+            previewDate = date
+            isToday = page.key == today.key
             leaf = page
             picture = image
             report("")
@@ -206,7 +253,7 @@ private let defaultsKey = "useDailyDesktop"
         attempt += 1
         retry?.invalidate()
         if enabled {
-            show(Date())
+            show(clock())
             apply(force: true)
         } else {
             report("已暂停换页，当前墙纸保持不变。")
@@ -218,8 +265,8 @@ private let defaultsKey = "useDailyDesktop"
         attempt += 1
         let token = attempt
         retry?.invalidate()
-        let now = Date()
-        let screens = DisplayTarget.screens()
+        let now = clock()
+        let screens = displays()
         let today = book.page(now)
         waitingDesktop = book.gallery.isAvailable(today.artwork) ? nil : today.artwork
         if let requested = waitingDesktop { fetch(requested) }
@@ -228,7 +275,7 @@ private let defaultsKey = "useDailyDesktop"
             report("正在确认今天的桌面…")
             DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
                 guard let self, self.daily, self.attempt == token else { return }
-                if self.desktop.confirmed(now, on: DisplayTarget.screens()) {
+                if self.desktop.confirmed(now, on: self.displays()) {
                     if self.waitingDesktop != nil { self.report("今日先用本地底图，联网后自动补图。"); return }
                     self.report("已更新到 \(self.book.page(now).key)，下次在午夜换页。")
                 } else {
@@ -246,7 +293,7 @@ private let defaultsKey = "useDailyDesktop"
     func restore() {
         toggleDaily(false)
         do {
-            try desktop.restore(on: DisplayTarget.screens())
+            try desktop.restore(on: displays())
             report("已暂停换页并还原原图。")
         } catch { report(error.localizedDescription, error: true) }
     }
@@ -295,6 +342,10 @@ private let defaultsKey = "useDailyDesktop"
     }
 
     func export() {
+        guard book.gallery.contains(leaf.artwork) else {
+            loadPreviewIfNeeded()
+            return
+        }
         guard book.gallery.isAvailable(leaf.artwork) else {
             artNote = "请等原图载入后再导出。"
             fetch(leaf.artwork)
@@ -350,15 +401,12 @@ private struct CalendarWindow: View {
             HStack(spacing: 9) {
                 Button { model.move(-1) } label: { Image(systemName: "chevron.left").frame(width: 17,height: 20) }
                     .keyboardShortcut(.leftArrow, modifiers: []).help("上一天")
-                Button { model.pickingDate.toggle() } label: {
-                    Label(model.leaf.title, systemImage: "calendar").font(.system(size: 14, weight: .medium)).monospacedDigit()
-                }.help("按日期预览").popover(isPresented: $model.pickingDate) {
-                    DatePicker("选择日期", selection: Binding(get: { model.picked }, set: { model.show($0) }), displayedComponents: .date)
-                        .datePickerStyle(.graphical).labelsHidden().padding().environment(\.locale, Locale(identifier: "zh_CN"))
-                }
+                Label(model.leaf.title, systemImage: "calendar")
+                    .font(.system(size: 14, weight: .medium)).monospacedDigit()
+                    .help(model.isToday ? "自动跟随电脑的本地日期" : "正在预览，点击「今天」返回")
                 Button { model.move(1) } label: { Image(systemName: "chevron.right").frame(width: 17,height: 20) }
                     .keyboardShortcut(.rightArrow, modifiers: []).help("下一天")
-                Button("今天") { model.show(Date()) }.disabled(model.isToday)
+                Button("今天") { model.synchronizeDate(returnToToday: true) }.disabled(model.isToday)
                 Spacer(minLength: 6)
                 Picker("主题", selection: Binding(get: { model.selection }, set: { model.select($0) })) {
                     ForEach(CalendarTheme.allCases, id: \.self) { item in Text(item.title).tag(item) }
@@ -404,7 +452,7 @@ private struct CalendarWindow: View {
                 Text(!model.artNote.isEmpty ? model.artNote : model.note.isEmpty ? "朝夕画历 2027   ·   \(model.leaf.entry.theme)   /   \(model.leaf.entry.style)   ·   关闭窗口后可从菜单栏打开" : model.note)
                     .lineLimit(2).font(.caption).foregroundStyle(model.warning ? Color.red : Color.secondary)
                 Spacer()
-                if !model.artNote.isEmpty { Button("重试") { model.show(model.picked) }.buttonStyle(.link).font(.caption) }
+                if !model.artNote.isEmpty && model.book.gallery.contains(model.leaf.artwork) { Button("重试") { model.show(model.previewDate) }.buttonStyle(.link).font(.caption) }
                 if model.desktop.canRestore { Button("还原原图", action: model.restore).buttonStyle(.link).font(.caption) }
                 if model.daily { Button("立即刷新") { model.apply(force: true) }.buttonStyle(.link).font(.caption) }
                 Button { model.showingAccount = true } label: {
@@ -426,7 +474,7 @@ private struct CalendarWindow: View {
 #if !INTEGRATION_TEST
 @main
 #endif
-@MainActor final class AppDelegate: NSObject, NSApplicationDelegate {
+@MainActor final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var status: NSStatusItem!
     private var window: NSWindow?
     private var model: CalendarModel!
@@ -446,6 +494,7 @@ private struct CalendarWindow: View {
     func applicationDidFinishLaunching(_ notification: Notification) {
         model = CalendarModel()
         if CommandLine.arguments.contains("--check-window") {
+            model.daily = false
             openWindow()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.7) { [self] in
                 guard let view = window?.contentView, view.bounds.height > 600,
@@ -547,13 +596,14 @@ private struct CalendarWindow: View {
             win.titleVisibility = .hidden
             win.titlebarAppearsTransparent = true
             win.isMovableByWindowBackground = true
+            win.delegate = self
             win.isReleasedWhenClosed = false
             win.contentView = host
             win.center()
             window = win
         }
         model.refreshSettings()
-        model.show(Date())
+        model.synchronizeDate(returnToToday: true)
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate()
     }
@@ -561,5 +611,11 @@ private struct CalendarWindow: View {
         openWindow()
         return true
     }
-    func applicationDidBecomeActive(_ notification: Notification) { model?.refreshSettings() }
+    func windowDidDeminiaturize(_ notification: Notification) {
+        model?.synchronizeDate(returnToToday: true)
+    }
+    func applicationDidBecomeActive(_ notification: Notification) {
+        model?.refreshSettings()
+        model?.checkDay()
+    }
 }

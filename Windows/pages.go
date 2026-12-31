@@ -90,7 +90,9 @@ func composePage(date time.Time, theme string, backdrop image.Image) (image.Imag
 	if err != nil {
 		return nil, err
 	}
-	page := image.NewRGBA(backdrop.Bounds())
+	// A uniform paper fallback has unbounded dimensions. Use the same canvas
+	// as a verified illustration for every page.
+	page := image.NewRGBA(image.Rect(0, 0, 2560, 1440))
 	draw.Draw(page, page.Bounds(), backdrop, image.Point{}, draw.Src)
 	colors := rows[index].Colors
 	if err = drawHeader(page, date, shade(colors[0]), shade(colors[1]), shade(colors[2]), shade(colors[3])); err != nil {

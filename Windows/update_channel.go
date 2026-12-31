@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const appVersion = "2.3.1"
+const appVersion = "2.3.2"
 
 func updatePlatform(arch string, legacy bool, major, minor uint32) string {
 	if legacy {

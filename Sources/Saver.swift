@@ -13,7 +13,7 @@ final class SpringLeafSaverView: ScreenSaverView {
         guard name != pendingArt else { return }
         pendingArt = nil
         nextCheck = .distantFuture
-        guard !gallery.isAvailable(name) else { return }
+        guard gallery.contains(name), !gallery.isAvailable(name) else { return }
         pendingArt = name
         gallery.request(name) { [weak self] fetched in
             guard let self, self.pendingArt == name else { return }
@@ -62,11 +62,12 @@ final class SpringLeafSaverView: ScreenSaverView {
             lastChange = now
             needsDisplay = true
         }
-        if book?.selection != ThemeStore.read() {
-            if let root = book?.root, let pages = try? Almanac(root: root, selection: ThemeStore.read()) {
-                book = pages
-                needsDisplay = true
-            }
+        let selection = ThemeStore.read()
+        if let current = book, current.selection != selection,
+           let pages = try? Almanac(root: current.root, selection: selection, gallery: current.gallery) {
+            book = pages
+            pendingArt = nil
+            needsDisplay = true
         }
         if let day = book?.page(now).key, day != shownDay || now >= nextCheck {
             needsDisplay = true
@@ -77,13 +78,8 @@ final class SpringLeafSaverView: ScreenSaverView {
         guard let cg = NSGraphicsContext.current?.cgContext,
               let book, let press else { super.draw(dirtyRect); return }
         let leaf = book.page()
-        do {
-            try press.printPage(leaf, in: cg, size: bounds.size, saverStep: step)
-            shownDay = leaf.key
-            resolve(leaf, in: book.gallery)
-        } catch {
-            super.draw(dirtyRect)
-            NSLog("朝夕画历 %@", error.localizedDescription)
-        }
+        press.printPage(leaf, in: cg, size: bounds.size, saverStep: step)
+        shownDay = leaf.key
+        resolve(leaf, in: book.gallery)
     }
 }

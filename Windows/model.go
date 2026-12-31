@@ -176,6 +176,7 @@ type settings struct {
 }
 type desktop struct {
 	settings
+	settingsErr error
 	dir         string
 	get         func() (string, error)
 	set         func(string) error
@@ -184,7 +185,14 @@ type desktop struct {
 	displaySize func() image.Point
 }
 
-func (d *desktop) load() error {
+func (d *desktop) load() (err error) {
+	defer func() {
+		d.settingsErr = err
+		if err != nil {
+			// Never activate stale settings or replace an unreadable file.
+			d.settings = settings{Theme: choiceMao}
+		}
+	}()
 	data, err := os.ReadFile(filepath.Join(d.dir, "settings.json"))
 	if os.IsNotExist(err) {
 		d.settings = settings{Theme: choiceMao}
@@ -202,6 +210,9 @@ func (d *desktop) load() error {
 	return nil
 }
 func (d *desktop) save(s settings) error {
+	if d.settingsErr != nil {
+		return d.settingsErr
+	}
 	s.Theme = knownTheme(s.Theme)
 	if err := os.MkdirAll(d.dir, 0700); err != nil {
 		return err
@@ -236,6 +247,10 @@ func (d *desktop) changeTheme(theme string, preview, now time.Time, render func(
 	frame, err := render(preview, theme)
 	if err != nil {
 		return nil, err
+	}
+	if d.settingsErr != nil {
+		d.Theme = theme // Preview only. Do not write settings or a wallpaper.
+		return frame, nil
 	}
 	current := frame
 	if d.Daily && preview.Format(time.DateOnly) != now.Format(time.DateOnly) {

@@ -96,5 +96,63 @@ func TestAutomaticDateWindow(t *testing.T) {
 		}
 	}
 	t.Log("PASS simulated automatic wallpaper across midnight and wake, no same-day rewrite")
+
+	// The first user action after midnight may precede the 10 s timer.
+	// Commit the selected theme only once, with the new day's picture.
+	now := today()
+	a.now = now.AddDate(0, 0, -1)
+	if err := a.browse(a.now, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.command(idMao); err != nil {
+		t.Fatal(err)
+	}
+	assertPage(now)
+	if a.Theme != choiceMao || !a.now.Equal(now) || a.LastDay != now.Format(dayFormat) || writes != 3 {
+		t.Fatalf("theme change at midnight: theme=%s now=%v day=%s writes=%d", a.Theme, a.now, a.LastDay, writes)
+	}
+	next := func() {
+		t.Helper()
+		if err := a.command(idNext); err != nil {
+			t.Fatal(err)
+		}
+	}
+	next()
+	// Explicit same-day browsing survives timer ticks and routine power
+	// notifications, including when changing theme.
+	if err := a.command(idJay); err != nil {
+		t.Fatal(err)
+	}
+	a.proc(a.hwnd, 0x0113, 1, 0)
+	a.proc(a.hwnd, 0x0218, 10, 0) // battery status change
+	assertPage(now.AddDate(0, 0, 1))
+	a.proc(a.hwnd, 0x0218, 18, 0) // automatic resume
+	assertPage(now)
+	next()
+	a.proc(a.hwnd, 0x001e, 0, 0) // time or timezone changed
+	assertPage(now)
+	next()
+	a.proc(a.hwnd, 0x0005, 1, 0) // minimize
+	a.proc(a.hwnd, 0x0005, 0, 0) // restore
+	assertPage(now)
+	next()
+	a.busy = true
+	a.proc(a.hwnd, 0x0218, 7, 0) // resume during a modal operation
+	a.busy = false
+	a.proc(a.hwnd, 0x0113, 2, 0)
+	assertPage(now)
+	if writes != 4 {
+		t.Fatalf("resume, restore or clock events duplicated daily writes: %d", writes)
+	}
+	// A missing date label must not disable timers or keyboard navigation.
+	delete(a.controls, idDate)
+	next()
+	a.proc(a.hwnd, 0x0218, 6, 0)
+	var caption [80]uint16
+	user.NewProc("GetWindowTextW").Call(a.hwnd, uintptr(unsafe.Pointer(&caption[0])), uintptr(len(caption)))
+	if got := syscall.UTF16ToString(caption[:]); got != title+" · "+now.Format(dayFormat) || !a.day.Equal(now) || writes != 4 {
+		t.Fatalf("missing date label: title=%s day=%v writes=%d", got, a.day, writes)
+	}
+	t.Log("PASS theme change at midnight, power events, time change, restore and missing date label")
 	t.Log("PASS read-only date label, both themes, Dec 31 -> Jan 1, multi-day wake, Feb 1, leap day and Today")
 }

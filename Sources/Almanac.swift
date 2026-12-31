@@ -68,7 +68,7 @@ struct Almanac {
     let gallery: ArtStore
     let selection: CalendarTheme
     init(root: URL, selection: CalendarTheme = .mao, gallery: ArtStore? = nil) throws {
-        self.gallery = try gallery ?? ArtStore(root: root)
+        self.gallery = gallery ?? ArtStore.forDisplay(root: root)
         self.selection = selection
         self.root = root
         let data = try Data(contentsOf: root.appendingPathComponent(selection == .mao ? "quotes.json" : "songs.json"))

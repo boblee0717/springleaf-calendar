@@ -19,11 +19,7 @@ func runSaver(parent uintptr) error {
 	if dir != "" {
 		cache = filepath.Join(dir, "art")
 	}
-	loader, err := newArtLoader(cache)
-	if err != nil {
-		return err
-	}
-	s := &saverView{parent: parent, settingsPath: dir, loader: loader}
+	s := &saverView{parent: parent, settingsPath: dir, loader: newArtLoader(cache)}
 	defer s.loader.close()
 	if !s.layout() {
 		return fmt.Errorf("无法取得屏保显示区域")
@@ -209,8 +205,12 @@ func (s *saverView) tick(hwnd uintptr) {
 	if s.parent != 0 {
 		s.resize(hwnd)
 	}
-	now := time.Now()
-	day := today()
+	if s.refresh(today(), time.Now()) {
+		saverInvalidate.Call(hwnd, 0, 0)
+	}
+}
+
+func (s *saverView) refresh(day, now time.Time) bool {
 	dirty := false
 	theme := s.theme
 	if !now.Before(s.nextCheck) || s.date != day.Format(time.DateOnly) {
@@ -236,9 +236,7 @@ func (s *saverView) tick(hwnd uintptr) {
 		s.offset = step
 		dirty = true
 	}
-	if dirty {
-		saverInvalidate.Call(hwnd, 0, 0)
-	}
+	return dirty
 }
 
 func (s *saverView) paint(hwnd uintptr) {
@@ -292,9 +290,15 @@ func (s *saverView) proc(hwnd, msg, wp, lp uintptr) uintptr {
 		return 0
 	case 0x0014: // WM_ERASEBKGND
 		return 1
-	case 0x0113, 0x001E: // WM_TIMER, WM_TIMECHANGE
+	case 0x0113: // WM_TIMER
 		s.tick(hwnd)
 		return 0
+	case 0x001E, 0x0218: // WM_TIMECHANGE, WM_POWERBROADCAST
+		if msg == 0x001E || isResumeEvent(wp) {
+			s.nextCheck, s.retryAt = time.Time{}, time.Time{}
+			s.tick(hwnd)
+		}
+		return 1
 	case 0x007E: // WM_DISPLAYCHANGE
 		s.resize(hwnd)
 		return 0

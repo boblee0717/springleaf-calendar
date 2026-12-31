@@ -22,14 +22,23 @@ type artLoader struct {
 	failed  map[string]time.Time
 }
 
-func newArtLoader(root string) (artLoader, error) {
+func newArtLoader(root string) artLoader {
 	g, err := openGallery(root)
-	return artLoader{library: g}, err
+	if err != nil {
+		// The text and date layers are independent of the artwork catalog.
+		// Fail closed: no catalog means no trusted cached or remote pictures.
+		g = &gallery{}
+	}
+	return artLoader{library: g}
 }
 func (l *artLoader) close() {
 	if l.stop != nil {
 		l.stop()
 	}
+}
+func (l *artLoader) canFetch(id string) bool {
+	_, listed := l.library.Items[id]
+	return listed && l.library.dir != ""
 }
 func (g *gallery) fullPage(ctx context.Context, key artRequest) (*dib, error) {
 	if !key.valid() {
@@ -84,7 +93,7 @@ func (l *artLoader) poll(now time.Time, wanted ...artRequest) *artResult {
 		}
 	}
 	for _, key := range wanted {
-		if !key.valid() || now.Before(l.failed[key.Art]) {
+		if !l.canFetch(key.Art) || !key.valid() || now.Before(l.failed[key.Art]) {
 			continue
 		}
 		ctx, cancel := context.WithCancel(context.Background())
@@ -110,6 +119,9 @@ func (l *artLoader) delay(id string, now time.Time) {
 func (l *artLoader) note(key artRequest) string {
 	if key.Art == "" {
 		return ""
+	}
+	if !l.canFetch(key.Art) {
+		return "插画暂不可用，已保留当天日期和文字"
 	}
 	if key == l.active {
 		return "正在下载插画，暂用本地配图"

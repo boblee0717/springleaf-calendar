@@ -58,6 +58,28 @@ final class ArtStore: @unchecked Sendable {
         self.retryDelay = retryDelay
     }
 
+    // A broken catalogue disables ALL file lookups and downloads. Never
+    // recover by opening unverified files, even in the bundled Art folder.
+    private init(disabledAt root: URL) {
+        items = [:]
+        base = root
+        starter = root
+        directory = root
+        mirror = nil
+        protocols = nil
+        retryDelay = 0
+    }
+
+    static func forDisplay(root: URL) -> ArtStore {
+        do { return try ArtStore(root: root) }
+        catch {
+            NSLog("朝夕画历：插画清单不可用，暂用纯色背景。")
+            return ArtStore(disabledAt: root)
+        }
+    }
+
+    func contains(_ name: String) -> Bool { items[name] != nil }
+
     private func cached(_ item: Item) -> URL {
         directory.appendingPathComponent("leaf-\(item.sha256).jpg")
     }

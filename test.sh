@@ -12,6 +12,8 @@ for file in gallery.json songs.json quotes.json; do
 done
 swiftc -swift-version 5 -warnings-as-errors -O -module-cache-path build/ModuleCache Sources/Mirror.swift Sources/ArtStore.swift Tests/ArtStoreTests.swift -o build/test-art
 build/test-art
+swiftc -swift-version 5 -warnings-as-errors -module-cache-path build/ModuleCache -D INTEGRATION_TEST Sources/{Mirror,Almanac,Theme,Edition,ArtStore,Print,Desktop,App}.swift Sources/Update*.swift Tests/AutomaticCalendar.swift -o build/test-automatic
+build/test-automatic
 diff -qr Resources/Art "$saver/Contents/Resources/Art"
 swiftc -target "$(uname -m)-apple-macosx14.0" -module-cache-path build/ModuleCache -swift-version 5 -warnings-as-errors -g Sources/{Mirror,ArtStore,Almanac,Theme,Edition,Print,Desktop}.swift Tests/Checks.swift -o build/check
 build/check

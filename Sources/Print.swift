@@ -91,7 +91,7 @@ final class Press {
 
     // All text, dates and credits stay local. A missing backdrop is the
     // only thing substituted. Never cache a substitute under the real ID.
-    func image(for page: Leaf) throws -> CGImage {
+    private func image(for page: Leaf) -> CGImage? {
         let name = page.artwork
         if let c = cached, c.0 == name { return c.1 }
         if let img = gallery.image(name) {
@@ -100,13 +100,11 @@ final class Press {
         }
         let fallback = page.entry.tone == "dark" ? "jay_night" :
             page.entry.tone == "light" ? "jay_rice" : "loushan"
-        if let result = gallery.image(fallback) { return result }
-        throw CalendarFailure.message("包内插画缺失，请重新安装朝夕画历。")
+        return gallery.image(fallback)
     }
 
-    func printPage(_ leaf: Leaf, in ctx: CGContext, size: CGSize, saverStep: Int? = nil, layer: Layer = .complete) throws {
+    func printPage(_ leaf: Leaf, in ctx: CGContext, size: CGSize, saverStep: Int? = nil, layer: Layer = .complete) {
         guard size.width > 0 && size.height > 0 else { return }
-        let image = try image(for: leaf)
         let ed = Edition(art: leaf.artwork, tone: leaf.entry.tone)
         ctx.saveGState()
         defer { ctx.restoreGState() }
@@ -125,7 +123,7 @@ final class Press {
         let artWidth = artHeight * 16/9
         let gap = w-artWidth
         let artX = gap * (portrait ? 0.93 : gap < 0 ? 0.68 : 1)
-        if layer != .excerpt {
+        if layer != .excerpt, let image = image(for: leaf) {
             let rect = CGRect(x: artX, y: 0, width: artWidth, height: artHeight)
             ctx.saveGState()
             let wide = artX > 0.01
@@ -160,6 +158,10 @@ final class Press {
                     ctx.restoreGState()
                 }
             }
+        } else if layer != .excerpt {
+            // The paper colour contrasts with this edition’s type, including dark pages.
+            ctx.setFillColor(color(ed.colors[3]))
+            ctx.fill(CGRect(x: 0, y: 0, width: w, height: h))
         }
         if layer == .landscape { return }
         ctx.saveGState()
@@ -198,7 +200,7 @@ final class Press {
                                 space: rgb, bitmapInfo: (layer == .excerpt ? CGImageAlphaInfo.premultipliedLast : .noneSkipLast).rawValue) else {
             throw CalendarFailure.message("无法创建 \(width) × \(height) 画布。")
         }
-        try printPage(leaf, in: ctx, size: CGSize(width: width, height: height), saverStep: saverStep, layer: layer)
+        printPage(leaf, in: ctx, size: CGSize(width: width, height: height), saverStep: saverStep, layer: layer)
         guard let result = ctx.makeImage() else { throw CalendarFailure.message("无法绘制日历。") }
         return result
     }

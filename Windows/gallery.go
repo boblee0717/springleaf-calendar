@@ -311,5 +311,7 @@ func (g *gallery) substitute(rows []calendarRow, index int) (image.Image, error)
 			}
 		}
 	}
-	return nil, fmt.Errorf("找不到匹配的本地插画 %s", strings.TrimSpace(row.Art))
+	// Even if every starter is unavailable, the page's paper color contrasts
+	// with its own lettering, including light ink in the night scenes.
+	return image.NewUniform(shade(row.Colors[3])), nil
 }

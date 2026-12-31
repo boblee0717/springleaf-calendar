@@ -1,4 +1,4 @@
-// Regenerate with "go run ./internal/winres -version 2.3.1" from Windows/.
+// Regenerate with "go run ./internal/winres -version 2.3.2" from Windows/.
 // Source PNGs are checked in under ../Tools/Leaf.iconset.
 // Only the Go standard library is needed. See Microsoft's PE Format (.rsrc),
 // Application Manifests and VS_VERSIONINFO specifications for the layouts.
@@ -205,7 +205,7 @@ func object(data []byte, offsets []uint32, machine, addr32nb uint16) []byte {
 
 func main() {
 	dir := flag.String("icons", "../Tools/Leaf.iconset", "source PNG icon set")
-	version := flag.String("version", "2.3.1", "application version")
+	version := flag.String("version", "2.3.2", "application version")
 	legacy := flag.Bool("win7", false, "use Windows 7 application context")
 	out := flag.String("out", ".", "resource output directory")
 	flag.Parse()

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/draw"
 	"image/jpeg"
 	"io"
 	"io/fs"
@@ -16,6 +17,7 @@ import (
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"testing/fstest"
 	"time"
 )
 
@@ -238,6 +240,74 @@ func TestOfflineThenOnline(t *testing.T) {
 	l.done <- *result
 	if r := l.poll(now, stale); r != nil {
 		t.Fatal("late result for another theme accepted")
+	}
+}
+
+func TestUnavailableArtKeepsDateAndText(t *testing.T) {
+	original := bundledCatalog
+	bundledCatalog = func() (catalog, error) { return parseCatalog([]byte(`{"baseURL":"invalid"}`)) }
+	defer func() { bundledCatalog = original }()
+	loader := newArtLoader(t.TempDir())
+	defer loader.close()
+	for _, theme := range []string{choiceMao, choiceJay} {
+		rows, err := calendarFor(theme)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Include both light ink on dark paper and dark ink on light paper.
+		for _, i := range []int{3, 32, 365} {
+			day, err := time.ParseInLocation(time.DateOnly, rows[i].Key, time.FixedZone("UTC+14", 14*3600))
+			if err != nil {
+				t.Fatal(err)
+			}
+			page, key, err := loader.library.localPage(day, theme)
+			if err != nil || key != (artRequest{rows[i].Key, theme, rows[i].Art}) {
+				t.Fatal("missing fallback", key, err)
+			}
+			if loader.poll(day, key) != nil || loader.done != nil || loader.note(key) == "" {
+				t.Fatal("invalid manifest must not schedule any download")
+			}
+			colors := rows[i].Colors
+			want := image.NewRGBA(image.Rect(0, 0, 2560, 1440))
+			draw.Draw(want, want.Bounds(), image.NewUniform(shade(colors[3])), image.Point{}, draw.Src)
+			if err = drawHeader(want, day, shade(colors[0]), shade(colors[1]), shade(colors[2]), shade(colors[3])); err != nil {
+				t.Fatal(err)
+			}
+			caption, err := loadText(theme, i)
+			if err != nil {
+				t.Fatal(err)
+			}
+			draw.Draw(want, caption.Bounds().Add(image.Pt(238, 395)), caption, image.Point{}, draw.Over)
+			got, ok := page.(*image.RGBA)
+			if !ok || got.Bounds() != want.Bounds() || !bytes.Equal(got.Pix, want.Pix) {
+				t.Fatal("wrong date, layout or caption on paper", key)
+			}
+		}
+	}
+}
+
+func TestCorruptArtRecoversFromPaper(t *testing.T) {
+	g, key, data := fixture(t)
+	day, err := time.Parse(time.DateOnly, key.Date)
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken := bytes.Clone(data)
+	broken[len(broken)/2] ^= 1
+	g.starter = fstest.MapFS{key.Art + ".jpg": {Data: broken}}
+	if err := os.WriteFile(g.cacheFile(key.Art), broken, 0600); err != nil {
+		t.Fatal(err)
+	}
+	frame, err := g.localFrame(day, key.Theme)
+	if err != nil || frame.missing != key || len(frame.data) != 2560*1440*4 {
+		t.Fatal("failed to render without any usable local pictures", err)
+	}
+	g.client.Transport = fakeTransport(func(*http.Request) (*http.Response, error) { return answer(data) })
+	loader := artLoader{library: g}
+	defer loader.close()
+	result := waitResult(t, &loader, time.Now(), key)
+	if result == nil || result.page == nil || result.key != key || bytes.Equal(frame.data, result.page.data) {
+		t.Fatal("failed to replace temporary background with verified illustration")
 	}
 }
 

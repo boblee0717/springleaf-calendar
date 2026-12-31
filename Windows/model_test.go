@@ -153,3 +153,31 @@ func TestDesktopFailures(t *testing.T) {
 		t.Fatal("bad JSON enabled daily updates")
 	}
 }
+
+func TestDamagedSettingsAllowReadOnlyPreview(t *testing.T) {
+	d := desktop{dir: t.TempDir(), settings: settings{Theme: choiceJay, Daily: true}}
+	path := filepath.Join(d.dir, "settings.json")
+	damaged := []byte(`{"daily":true,"theme":"jay",`)
+	if err := os.WriteFile(path, damaged, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.load(); err == nil || d.settingsErr == nil || d.Theme != choiceMao || d.Daily {
+		t.Fatal("damaged settings did not disable automatic writes")
+	}
+	now := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	if frame, err := d.changeTheme(choiceJay, now, now, themeProbe); err != nil || frame == nil || d.Theme != choiceJay || d.Daily {
+		t.Fatal("read-only preview unavailable", err)
+	}
+	if err := d.save(settings{Daily: true}); err == nil {
+		t.Fatal("unexpected settings write")
+	}
+	if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, damaged) {
+		t.Fatal("damaged settings overwritten", err)
+	}
+	if err := os.WriteFile(path, []byte(`{"theme":"mao"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.load(); err != nil || d.settingsErr != nil || d.Theme != choiceMao {
+		t.Fatal("could not reload repaired settings", err)
+	}
+}

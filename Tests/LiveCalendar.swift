@@ -25,7 +25,7 @@ import Foundation
         precondition(model.leaf.key == "2027-01-31" && model.artNote.isEmpty)
         precondition(!fm.fileExists(atPath: cache.path))
         model.move(1)
-        let feb = model.picked
+        let feb = model.previewDate
         let loading = pixels(model.picture!)
         let name = model.leaf.artwork
         precondition(model.leaf.key=="2027-02-01" && name=="v_fantasy_04" && !model.artNote.isEmpty)
