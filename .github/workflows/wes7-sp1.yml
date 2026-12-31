@@ -1,0 +1,22 @@
+name: Check Win7 packages against WES7 SP1 media
+on:
+  push:
+    branches: [verify/wes7-sp1-232]
+permissions:
+  contents: read
+jobs:
+  compatibility:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 16
+    strategy:
+      fail-fast: false
+      matrix:
+        bits: [32, 64]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /Windows/compat/
+      - name: Check Microsoft evaluation kit and release
+        run: bash Windows/compat/check.sh ${{ matrix.bits }}
