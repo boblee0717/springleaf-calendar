@@ -19,7 +19,7 @@ import (
 )
 
 const name = "朝夕画历"
-const version = "2.3.2"
+const version = "2.3.3"
 
 var legacy = flag.Bool("win7", false, "validate and package only Windows 7 x86 and x64")
 
