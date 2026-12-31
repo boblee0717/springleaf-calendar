@@ -19,10 +19,10 @@ if ($Image -eq 'windows-11-arm') {
     if ($os.ProductType -ne 1 -or $os.Caption -notmatch 'Windows 11' -or $machine -ne 'Arm64') { throw 'Unexpected Windows 11 client image' }
 } elseif ($machine -ne 'X64' -or $os.ProductType -ne 3) { throw 'Unexpected Server x64 image' }
 $hash = @{
-    x64   = 'ef07459682a5c15e2d77799ef0f13dc212c4e2dc89f31d4c0628d212a5282644'
-    arm64 = 'd98b231ebb6a51c78c9df91305f7a235f8167ad1cbcc8db64e403f44ab29fd74'
+    x64   = '6e18977aa3295cfb60e3067d5fa036f4fb7695b3f64835482f1f1fbd3bbc7f00'
+    arm64 = '30c074a9221c0764b20751cd45073655c600abc897428e5890aa2948f2e5aef5'
 }
-$url = "https://github.com/boblee0717/springleaf-calendar/releases/download/v2.3.2/SpringLeaf-Windows-$Architecture.zip"
+$url = "https://github.com/boblee0717/springleaf-calendar/releases/download/v2.3.3/SpringLeaf-Windows-$Architecture.zip"
 $zip = Join-Path $env:RUNNER_TEMP 'calendar.zip'
 $folder = Join-Path $env:RUNNER_TEMP '测试 画历'
 Report "GET $url"
@@ -141,7 +141,7 @@ function Start-Calendar {
     $h = Wait-Window 'SpringLeafCalendarWindow.v2' $script:app
     Check-Date $h
     $v = [LeafWindow]::Text($h,126)
-    if (!$v.Contains('2.3.2')) { throw "Unexpected version $v" }
+    if (!$v.Contains('2.3.3')) { throw "Unexpected version $v" }
     Report "PASS $v"
     return $h
 }
