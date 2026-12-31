@@ -21,7 +21,6 @@ var (
 	gdi         = winDLL("gdi32.dll")
 	shell       = winDLL("shell32.dll")
 	advapi      = winDLL("advapi32.dll")
-	comctl      = winDLL("comctl32.dll")
 	saveDialog  = winDLL("comdlg32.dll")
 	params      = user.NewProc("SystemParametersInfoW")
 	sendMessage = user.NewProc("SendMessageW")
@@ -222,9 +221,6 @@ func installSaver(dir string) error {
 
 type localClock struct{ Year, Month, DayOfWeek, Day, Hour, Minute, Second, Millisecond uint16 }
 
-func clockFor(t time.Time) localClock {
-	return localClock{Year: uint16(t.Year()), Month: uint16(t.Month()), Day: uint16(t.Day())}
-}
 func (s localClock) date() time.Time {
 	return time.Date(int(s.Year), time.Month(s.Month), int(s.Day), 12, 0, 0, 0, time.Local)
 }

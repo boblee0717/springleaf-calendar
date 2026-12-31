@@ -58,7 +58,6 @@ const (
 	className    = "SpringLeafCalendarWindow.v2"
 	trayCallback = 0x8001
 	showCalendar = 0x8002
-	dateChanged  = 0x8003
 	dayFormat    = time.DateOnly
 	idPrev       = 101 + iota
 	idDate
@@ -152,8 +151,9 @@ func (a *application) reflect() {
 	a.enable(idApply, a.page != nil)
 	a.text(idSource, sourceLabel(a.Theme))
 	a.enable(idSource, validArticle(themedSource(a.day, a.Theme)))
-	st := clockFor(a.day)
-	sendMessage.Call(a.controls[idDate], 0x1002, 0, uintptr(unsafe.Pointer(&st))) // DTM_SETSYSTEMTIME
+	// The date is a display of the selected page. Reading the system date
+	// and advancing the wallpaper never requires a common-control DLL.
+	a.text(idDate, a.day.Format("2006 年 01 月 02 日"))
 	installed, _ := stringValue(`Control Panel\Desktop`, "SCRNSAVE.EXE")
 	if samePath(installed, saverFile(a.dir)) {
 		a.text(idInstall, "更新屏保…")
@@ -236,13 +236,23 @@ func (a *application) browse(day time.Time, force bool) error {
 	}
 	return nil
 }
+func (a *application) showToday() error {
+	a.now = today()
+	return a.browse(a.now, true)
+}
+
 func (a *application) updateClock() {
+	a.updateAt(today())
+}
+
+// Refresh from the local civil day on startup, a timer, clock changes and resume.
+// Never use the preview page as the clock for the daily wallpaper.
+func (a *application) updateAt(day time.Time) {
 	if a.busy {
 		return
 	}
 	a.busy = true
 	defer func() { a.busy = false }()
-	day := today()
 	changed := !day.Equal(a.now)
 	if changed {
 		a.attempts, a.checks = 0, 0
@@ -342,8 +352,7 @@ func (a *application) command(id int) error {
 	case idNext:
 		return a.browse(a.day.AddDate(0, 0, 1), false)
 	case idToday:
-		a.now = today()
-		return a.browse(a.now, true)
+		return a.showToday()
 	case idSave:
 		return a.export()
 	case idSource:
@@ -419,6 +428,13 @@ func (a *application) show() {
 		user.NewProc("SetForegroundWindow").Call(a.account.hwnd)
 		return
 	}
+	// Opening a hidden window starts at the current local date, even if
+	// the user had previously browsed another day before minimizing it.
+	if !a.updates.installing && !a.day.Equal(today()) {
+		if err := a.showToday(); err != nil {
+			a.status(err.Error())
+		}
+	}
 	user.NewProc("ShowWindow").Call(a.hwnd, 9)
 	user.NewProc("SetForegroundWindow").Call(a.hwnd)
 }
@@ -444,7 +460,7 @@ var widgets = []control{
 	{idArtStatus, 367, 462, 288, 33, "", "STATIC", 0x280},
 	{idSource, 665, 462, 117, 33, "语录出处", "BUTTON", 0x20000},
 	{idPrev, 18, 507, 70, 33, "前一天", "BUTTON", 0},
-	{idDate, 96, 507, 161, 33, "", "SysDateTimePick32", 0},
+	{idDate, 96, 507, 161, 33, "", "STATIC", 0x0201},
 	{idNext, 265, 507, 70, 33, "后一天", "BUTTON", 0},
 	{idToday, 343, 507, 65, 33, "今天", "BUTTON", 0},
 	{idSave, 461, 507, 93, 33, "导出图片…", "BUTTON", 0},
@@ -476,7 +492,6 @@ func (a *application) createControls() error {
 		}
 		a.controls[c.id] = hwnd
 	}
-	sendMessage.Call(a.controls[idDate], 0x1032, 0, uintptr(unsafe.Pointer(wide("yyyy' 年 'MM' 月 'dd' 日'"))))
 	return nil
 }
 func (a *application) size(dpi int, first bool) {
@@ -604,21 +619,6 @@ func (a *application) proc(hwnd, msg, wp, lp uintptr) uintptr {
 			}
 		}
 		return 0
-	case 0x004e: // WM_NOTIFY from date-time picker
-		if wp == idDate && a.controls[idDate] != 0 && !a.reflecting && !a.busy {
-			// Let the date control finish its own notification before reading
-			// and redrawing it. Focus/drop-down notifications do not reset it.
-			user.NewProc("PostMessageW").Call(hwnd, dateChanged, 0, 0)
-		}
-		return 0
-	case dateChanged:
-		var t localClock
-		ok, _, _ := sendMessage.Call(a.controls[idDate], 0x1001, 0, uintptr(unsafe.Pointer(&t)))
-		if ok == 0 && !t.date().Equal(a.day) && !a.busy && !a.reflecting && !a.updates.installing {
-			a.fail(a.browse(t.date(), false))
-			a.refreshArtwork()
-		}
-		return 0
 	case 0x02e0:
 		if len(a.controls) == len(widgets) {
 			a.size(int(wp&0xffff), false)
@@ -679,8 +679,7 @@ func openApp(background, handover bool) error {
 	if err != nil {
 		return err
 	}
-	a := &application{controls: make(map[int]uintptr), now: today(), scale: 96}
-	a.day = a.now
+	a := &application{controls: make(map[int]uintptr), scale: 96}
 	a.dir = dir
 	a.loader, err = newArtLoader(filepath.Join(dir, "art"))
 	if err != nil {
@@ -702,34 +701,10 @@ func openApp(background, handover bool) error {
 	if err := a.load(); err != nil {
 		return err
 	}
-	a.instance, _, _ = kernel.NewProc("GetModuleHandleW").Call(0)
-	a.icon, _, _ = user.NewProc("LoadIconW").Call(a.instance, 1)
-	if a.icon == 0 {
-		a.icon, _, _ = user.NewProc("LoadIconW").Call(0, 32512)
-	}
-	a.taskbar, _, _ = user.NewProc("RegisterWindowMessageW").Call(uintptr(unsafe.Pointer(wide("TaskbarCreated"))))
-	controls := [2]uint32{8, 0x100 | 0x4000} // ICC_DATE_CLASSES | ICC_STANDARD_CLASSES
-	if ok, _, e := comctl.NewProc("InitCommonControlsEx").Call(uintptr(unsafe.Pointer(&controls))); ok == 0 {
-		return apiErr("初始化日期控件", e)
-	}
-	cursor, _, _ := user.NewProc("LoadCursorW").Call(0, 32512)
-	wc := saverClass{callback: syscall.NewCallback(a.proc), name: class, instance: a.instance, icon: a.icon, cursor: cursor, background: 16}
-	if ok, _, e := user.NewProc("RegisterClassW").Call(uintptr(unsafe.Pointer(&wc))); ok == 0 {
-		return apiErr("注册窗口", e)
-	}
-	hwnd, _, e := user.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(class)), uintptr(unsafe.Pointer(wide(title))),
-		0x02ca0000, 0, 0, formW, formH, 0, 0, a.instance, 0)
-	if hwnd == 0 {
-		return apiErr("打开画历窗口", e)
-	}
-	a.hwnd = hwnd
-	if err := a.createControls(); err != nil {
+	if err := a.createMainWindow(class); err != nil {
 		return err
 	}
-	a.size(windowDPI(hwnd), true)
-	if err := a.browse(a.now, true); err != nil {
-		return err
-	}
+	hwnd := a.hwnd
 	if ok, _, e := user.NewProc("SetTimer").Call(hwnd, 1, 10000, 0); ok == 0 {
 		return apiErr("启动换页计时器", e)
 	}
@@ -776,7 +751,7 @@ func openApp(background, handover bool) error {
 			dispatch.Call(uintptr(unsafe.Pointer(&msg)))
 			continue
 		}
-		if msg.message == 0x100 && msg.hwnd != a.controls[idDate] && msg.hwnd != a.controls[idMao] && msg.hwnd != a.controls[idJay] && (msg.wp == 0x25 || msg.wp == 0x27) {
+		if msg.message == 0x100 && msg.hwnd != a.controls[idMao] && msg.hwnd != a.controls[idJay] && (msg.wp == 0x25 || msg.wp == 0x27) {
 			if msg.wp == 0x25 {
 				a.fail(a.command(idPrev))
 			} else {
@@ -791,4 +766,30 @@ func openApp(background, handover bool) error {
 		translate.Call(uintptr(unsafe.Pointer(&msg)))
 		dispatch.Call(uintptr(unsafe.Pointer(&msg)))
 	}
+}
+
+// Keep creating the window and reading today independent of all optional services.
+func (a *application) createMainWindow(class *uint16) error {
+	a.instance, _, _ = kernel.NewProc("GetModuleHandleW").Call(0)
+	a.icon, _, _ = user.NewProc("LoadIconW").Call(a.instance, 1)
+	if a.icon == 0 {
+		a.icon, _, _ = user.NewProc("LoadIconW").Call(0, 32512)
+	}
+	a.taskbar, _, _ = user.NewProc("RegisterWindowMessageW").Call(uintptr(unsafe.Pointer(wide("TaskbarCreated"))))
+	cursor, _, _ := user.NewProc("LoadCursorW").Call(0, 32512)
+	wc := saverClass{callback: syscall.NewCallback(a.proc), name: class, instance: a.instance, icon: a.icon, cursor: cursor, background: 16}
+	if ok, _, e := user.NewProc("RegisterClassW").Call(uintptr(unsafe.Pointer(&wc))); ok == 0 {
+		return apiErr("注册窗口", e)
+	}
+	hwnd, _, e := user.NewProc("CreateWindowExW").Call(0, uintptr(unsafe.Pointer(class)), uintptr(unsafe.Pointer(wide(title))),
+		0x02ca0000, 0, 0, formW, formH, 0, 0, a.instance, 0)
+	if hwnd == 0 {
+		return apiErr("打开画历窗口", e)
+	}
+	a.hwnd = hwnd
+	if err := a.createControls(); err != nil {
+		return err
+	}
+	a.size(windowDPI(hwnd), true)
+	return a.showToday()
 }
