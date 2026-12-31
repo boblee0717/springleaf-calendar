@@ -68,10 +68,21 @@ try:
     reader=conn.makefile('rb')
     reader.readline()
     request('qmp_capabilities')
+    if os.getenv('DEPLOY_WIM'):
+        time.sleep(2)
+        key('spc')
+        time.sleep(47 if kvm else 120)
+        capture("deployment-start")
+        key('shift-f10')
+        time.sleep(3)
+        enter('e:\\deploy.cmd')
+        time.sleep(6)
+        capture('deployment-command')
     nextsnap=9
     offset=0
     content=''
     last=None
+    if os.getenv('DEPLOY_WIM'): print('Direct image deployment',flush=True)
     changed=0
     count=0
     finished=False

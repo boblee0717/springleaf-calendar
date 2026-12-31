@@ -194,12 +194,55 @@ static BOOL startApp(HWND *w) {
     return TRUE;
 }
 
+// On an embedded image without COM1, the host can read this window-only
+// capture and the probe log from the test disk after the VM stops.
+static void captureClient(HWND w,const char *name,int width,int height) {
+    if (width<=0 || height<=0 || width>4096 || height>4096) return;
+    HDC dc=GetDC(w), mem=CreateCompatibleDC(dc);
+    BITMAPINFO info={0};
+    BITMAPINFOHEADER *hdr=&info.bmiHeader;
+    hdr->biSize=sizeof(*hdr);
+    hdr->biWidth=width;
+    hdr->biHeight=-height;
+    hdr->biPlanes=1;
+    hdr->biBitCount=32;
+    hdr->biSizeImage=width*height*4;
+    void *pixels=NULL;
+    HBITMAP img=CreateDIBSection(dc,&info,DIB_RGB_COLORS,&pixels,NULL,0);
+    if (img && mem && pixels) {
+        HGDIOBJ old=SelectObject(mem,img);
+        if (BitBlt(mem,0,0,width,height,dc,0,0,SRCCOPY)) {
+            GdiFlush();
+            char filename[64];
+            snprintf(filename,sizeof(filename),"C:\\leaf-%s.bmp",name);
+            HANDLE file=CreateFileA(filename,GENERIC_WRITE,0,NULL,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,NULL);
+            if (file!=INVALID_HANDLE_VALUE) {
+                BITMAPFILEHEADER head={0};
+                head.bfType=0x4d42;
+                head.bfOffBits=sizeof(head)+sizeof(*hdr);
+                head.bfSize=head.bfOffBits+hdr->biSizeImage;
+                DWORD n;
+                WriteFile(file,&head,sizeof(head),&n,NULL);
+                WriteFile(file,hdr,sizeof(*hdr),&n,NULL);
+                WriteFile(file,pixels,hdr->biSizeImage,&n,NULL);
+                FlushFileBuffers(file);
+                CloseHandle(file);
+            }
+        }
+        SelectObject(mem,old);
+    }
+    if (img) DeleteObject(img);
+    if (mem) DeleteDC(mem);
+    if (dc) ReleaseDC(w,dc);
+}
+
 static BOOL shot(HWND w,const char *name) {
     SetForegroundWindow(w);
     Sleep(1100);
     RECT r;
     CHECK(IsWindowVisible(w) && GetClientRect(w,&r) && r.right>=320 && r.bottom>=200);
     report("Visible pid=%lu area=%ldx%ld",owner(w),r.right,r.bottom);
+    captureClient(w,name,r.right,r.bottom);
     report("SHOT %s",name);
     Sleep(3000);
     CHECK(IsWindowVisible(w));
