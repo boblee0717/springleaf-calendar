@@ -1,0 +1,40 @@
+name: Windows 11 release check
+on:
+  push:
+    branches: [verify/windows-11-v2.3.2]
+permissions:
+  contents: read
+jobs:
+  release:
+    name: ${{ matrix.os }} / ${{ matrix.package }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 8
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-11-arm
+            package: x64
+          - os: windows-11-arm
+            package: arm64
+          - os: windows-2025
+            package: x64
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: /Windows/Test-Release.ps1
+      - name: Download, verify and exercise the published application
+        shell: pwsh
+        env:
+          TEST_HOST: ${{ runner.environment }}
+        run: ./Windows/Test-Release.ps1 -Architecture '${{ matrix.package }}' -Image '${{ matrix.os }}'
+      - name: Preserve window images
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: ${{ matrix.os }}-${{ matrix.package }}-evidence
+          path: evidence/
+          retention-days: 14
+          if-no-files-found: warn
