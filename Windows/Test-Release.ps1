@@ -41,7 +41,7 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public static class LeafWindow {
-    [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+    [DllImport("user32.dll",CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, IntPtr title);
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
     [DllImport("user32.dll")] static extern IntPtr GetDlgItem(IntPtr h, int id);
@@ -78,7 +78,7 @@ function Wait-Window([string] $class, $process) {
     $deadline = [datetime]::UtcNow.AddSeconds(35)
     do {
         if ($process -and $process.HasExited) { throw "Exited before window creation, code $($process.ExitCode)" }
-        $h = [LeafWindow]::FindWindow($class, $null)
+        $h = [LeafWindow]::FindWindow($class, [IntPtr]::Zero)
         if ($h -ne [IntPtr]::Zero -and [LeafWindow]::IsWindowVisible($h)) {
             $ownerId = [LeafWindow]::Owner($h)
             if ($process -and $ownerId -ne $process.Id) { throw 'Wrong process' }
