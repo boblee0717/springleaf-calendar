@@ -199,10 +199,7 @@ func (q *accountWindow) paint(hwnd uintptr) {
 	}
 	line(accountTitle, 18, 32, 21, 600, 0x211e1d)
 	line(accountHint, 51, 25, 15, 400, 0x565456)
-	// Use nearest-neighbor GDI sampling; the wallpaper renderer uses halftones.
-	code, box := q.qr, q.codeRect()
-	header := code.info()
-	gdi.NewProc("SetStretchBltMode").Call(dc, 3) // COLORONCOLOR
-	gdi.NewProc("StretchDIBits").Call(dc, uintptr(box.Min.X), uintptr(box.Min.Y), uintptr(box.Dx()), uintptr(box.Dy()), 0, 0, uintptr(code.w), uintptr(code.h),
-		uintptr(unsafe.Pointer(&code.data[0])), uintptr(unsafe.Pointer(&header[0])), 0, 0x00cc0020)
+	// Preserve the square modules even on classic displays.
+	box := q.codeRect()
+	q.qr.drawScaled(dc, box.Min.X, box.Min.Y, box.Dx(), box.Dy(), false)
 }

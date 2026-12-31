@@ -23,7 +23,7 @@ GO120=/absolute/path/to/go1.20.14/bin/go ./Windows/build-win7.sh
 go build -o build/manifest Tools/release/main.go
 
 # 按新版本调整以下版本号和目录
-version=2.3.2
+version=2.3.3
 out="../Release-$version"
 mkdir -p "$out"
 ditto --norsrc -c -k --keepParent dist/朝夕画历.app "$out/SpringLeaf-macOS-arm64.zip"

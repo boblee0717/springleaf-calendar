@@ -61,17 +61,7 @@ func windowDPI(hwnd uintptr) int {
 }
 
 func (d *dib) draw(dc uintptr, x, y, w, h int) {
-	if d == nil || len(d.data) == 0 || w <= 0 || h <= 0 {
-		return
-	}
-	header := d.info()
-	old, _, _ := gdi.NewProc("SetStretchBltMode").Call(dc, 4) // HALFTONE
-	gdi.NewProc("SetBrushOrgEx").Call(dc, 0, 0, 0)
-	gdi.NewProc("StretchDIBits").Call(dc, uintptr(x), uintptr(y), uintptr(w), uintptr(h), 0, 0, uintptr(d.w), uintptr(d.h),
-		uintptr(unsafe.Pointer(&d.data[0])), uintptr(unsafe.Pointer(&header[0])), 0, 0x00cc0020)
-	if old != 0 {
-		gdi.NewProc("SetStretchBltMode").Call(dc, old)
-	}
+	d.drawScaled(dc, x, y, w, h, true)
 }
 
 func getWallpaper() (string, error) {
