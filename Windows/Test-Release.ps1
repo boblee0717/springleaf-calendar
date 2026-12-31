@@ -146,13 +146,25 @@ function Start-Calendar {
     return $h
 }
 function Close-Calendar([IntPtr] $h) {
-    if (![LeafWindow]::PostMessage($h,0x10,0,0) -or !$app.WaitForExit(10000) -or $app.ExitCode -ne 0) { throw 'Window did not close cleanly' }
+    $posted = [LeafWindow]::PostMessage($h,0x10,0,0)
+    $done = $app.WaitForExit(10000)
+    Report "Main close event posted=$posted exited=$done code=$($app.ExitCode)"
+    if (!$posted -or !$done -or $app.ExitCode -ne 0) { throw 'Window did not close cleanly' }
     Report 'PASS normal exit'
 }
 $app = $null
 $saver = $null
+$zone = (Get-TimeZone).Id
 try {
+    Report "Initial zone $zone"
     $main = Start-Calendar
+    if ($zone -ne 'China Standard Time') {
+        Set-TimeZone -Id 'China Standard Time'
+        [TimeZoneInfo]::ClearCachedData()
+        Report "Switched VM to $((Get-TimeZone).Id) at $([DateTime]::Now.ToString('o'))"
+        Start-Sleep -Seconds 12
+        Check-Date $main
+    }
     Check-Theme $main '语录出处'
     Save-Frame $main 'first-open'
     [LeafWindow]::Click($main,107)
@@ -173,8 +185,14 @@ try {
     [LeafWindow]::Click($main,110)
     $screen = Wait-Window 'SpringLeafScreenSaver' $null
     $saver = Get-Process -Id ([LeafWindow]::Owner($screen))
+    # Retain the process handle before it exits so Get-Process can report its exit code.
+    $saverHandle = $saver.SafeHandle
+    if ($saverHandle.IsInvalid) { throw 'Could not retain saver process handle' }
     Save-Frame $screen 'saver'
-    if (![LeafWindow]::PostMessage($screen,0x100,27,0) -or !$saver.WaitForExit(10000) -or $saver.ExitCode -ne 0) { throw 'Saver failed to exit' }
+    $posted = [LeafWindow]::PostMessage($screen,0x100,27,0)
+    $done = $saver.WaitForExit(10000)
+    Report "Saver Escape event posted=$posted exited=$done code=$($saver.ExitCode)"
+    if (!$posted -or !$done -or $saver.ExitCode -ne 0) { throw 'Saver failed to exit cleanly' }
     Report 'PASS saver closed on Escape'
     Close-Calendar $main
     $main = Start-Calendar
@@ -185,6 +203,7 @@ try {
     Close-Calendar $main
     Report 'PASS published application opened twice and persisted the chosen theme'
 } finally {
+    if ((Get-TimeZone).Id -ne $zone) { Set-TimeZone -Id $zone }
     foreach ($child in @($app,$saver)) {
         if ($child -and !$child.HasExited) { $child.Kill() }
     }
