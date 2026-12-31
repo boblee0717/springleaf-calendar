@@ -1,0 +1,4 @@
+.work/
+dist/
+*.syso
+*.test.exe

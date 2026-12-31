@@ -1,0 +1,9 @@
+.DS_Store
+build/
+dist/
+*.zip
+
+__pycache__/
+*.pyc
+Previews/*.png
+Previews/*-4K.jpg
