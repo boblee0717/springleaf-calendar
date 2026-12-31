@@ -46,12 +46,18 @@ def examine(dll,path):
     if pe.FILE_HEADER.Machine != machine:
         return
     pe.parse_data_directories(directories=[0,2])
-    if not hasattr(pe,'DIRECTORY_ENTRY_EXPORT') or not hasattr(pe,'VS_FIXEDFILEINFO'):
+    if not hasattr(pe,'DIRECTORY_ENTRY_EXPORT'):
+        print("No export directory",path)
         return
-    v=pe.VS_FIXEDFILEINFO[0]
-    version=(v.FileVersionMS>>16,v.FileVersionMS&65535,v.FileVersionLS>>16,v.FileVersionLS&65535)
+    version = None
+    if hasattr(pe,'VS_FIXEDFILEINFO'):
+        v=pe.VS_FIXEDFILEINFO[0]
+        version=(v.FileVersionMS>>16,v.FileVersionMS&65535,v.FileVersionLS>>16,v.FileVersionLS&65535)
     exports={exp.name.decode() for exp in pe.DIRECTORY_ENTRY_EXPORT.symbols if exp.name}
-    if version[:3] != (6,1,7601) or not exports:
+    print('Candidate',path,version, 'machine',hex(pe.FILE_HEADER.Machine))
+    # SP1 media can include original unserviced RTM DLLs. Require the
+    # pinned installation image, CPU, and every requested export.
+    if not version or version[:3] not in ((6,1,7600),(6,1,7601)) or not exports:
         return
     if dll not in found or len(exports)>len(found[dll]):
         print(dll, version, len(exports), 'exports', len(needs[dll]),'needed',path.name)
@@ -82,4 +88,4 @@ missing={dll:sorted(symbols-found.get(dll,set())) for dll,symbols in needs.items
 if missing:
     raise SystemExit("Not confirmed in SP1 image or packages: "+str(missing))
 print("PASS:",arch,len(static),"static imports,",len(dynamic),"required application lookups,",
-      len(static|dynamic),"unique symbols in",len(needs),"Windows 6.1.7601 modules. No guest booted.")
+      len(static|dynamic),"unique symbols in",len(needs),"DLLs on WES7 SP1 media. No guest booted.")

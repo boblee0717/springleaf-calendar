@@ -43,6 +43,10 @@ else
 fi
 echo "$media  $iso" | sha256sum -c -
 7z x -y "$iso" 'sources/install.wim' 'DS/Packages/FeaturePack/*' 'DS/Packages/Driver/*' -oimages > extract.log
-wimlib-imagex info images/sources/install.wim 1 | grep -Ei 'Name:|Architecture:|Service Pack Build|Build:|Index:'
+wimlib-imagex info images/sources/install.wim 1 > info.txt
+grep -Ei 'Name:|Architecture:|Service Pack Build|Build:|Index:' info.txt
+grep -Eq '^Build:[[:space:]]+7601$' info.txt
+grep -Eq '^Name:[[:space:]]+Windows Embedded Standard 7$' info.txt
 wimlib-imagex extract images/sources/install.wim 1 Windows/System32 --dest-dir=base --no-acls > wim.log
+find base -iname advapi32.dll -exec file {} \;
 /usr/bin/python3 "$GITHUB_WORKSPACE/Windows/compat/verify.py"
